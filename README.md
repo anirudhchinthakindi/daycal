@@ -112,8 +112,8 @@ Try it in a spare vault first.
 ### 1. Build the plugin
 
 ```sh
-git clone https://github.com/anirudhchinthakindi/vaultcalendar.git
-cd vaultcalendar
+git clone https://github.com/anirudhchinthakindi/daycal.git
+cd daycal
 npm ci
 npm run build
 ```
