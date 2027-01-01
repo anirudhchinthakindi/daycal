@@ -1,10 +1,10 @@
 import { Notice, setIcon } from 'obsidian';
 import type { App, TFile } from 'obsidian';
-import type { Reply } from './edit';
-import type { CalendarEntry } from './google';
-import { NOTE_VAULTS } from './local';
-import type { Linked } from './notes';
-import { type CalEvent, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from './model';
+import type { Reply } from '../google/edit';
+import type { CalendarEntry } from '../google/google';
+import { NOTE_VAULTS } from '../local';
+import type { Linked } from '../notes';
+import { type CalEvent, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from '../data/model';
 
 const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe', needsAction: 'No reply yet' };
 

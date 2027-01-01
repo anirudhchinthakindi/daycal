@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { type Ask, Editor, type Scope } from '../src/edit';
-import type { EventLink } from '../src/link';
-import type { Send } from '../src/google';
-import type { CalEvent } from '../src/model';
+import { type Ask, Editor, type Scope } from '../src/google/edit';
+import type { EventLink } from '../src/data/link';
+import type { Send } from '../src/google/google';
+import type { CalEvent } from '../src/data/model';
 import { wall } from './fake-calendar';
 import { setup } from './helpers';
 

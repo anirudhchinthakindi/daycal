@@ -1,8 +1,8 @@
 // Cases kept aside: run and reported separately, never used to adjust the code.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, findLinks, formatWhen, overlaps, parseDescription, plainText, toDate } from '../src/model';
-import { matches, matchesEvent, rank, words } from '../src/search';
+import { addDays, findLinks, formatWhen, overlaps, parseDescription, plainText, toDate } from '../src/data/model';
+import { matches, matchesEvent, rank, words } from '../src/data/search';
 import { wall } from './fake-calendar';
 import { ev, setup } from './helpers';
 

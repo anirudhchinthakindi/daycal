@@ -1,4 +1,4 @@
-import { NOTE_VAULTS } from './local';
+import { NOTE_VAULTS } from '../local';
 
 export const NO_TITLE = '(No title)';
 export interface Guest {

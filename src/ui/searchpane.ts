@@ -1,9 +1,9 @@
-import { SignInError } from './auth';
-import { type CalendarEntry, type GoogleCalendar, mapLimit } from './google';
-import { type CalEvent, formatWhen } from './model';
+import { SignInError } from '../google/auth';
+import { type CalendarEntry, type GoogleCalendar, mapLimit } from '../google/google';
+import { type CalEvent, formatWhen } from '../data/model';
 import { dot } from './panel';
-import { matches, matchesEvent, rank, snippet, words } from './search';
-import { describe, type EventStore } from './store';
+import { matches, matchesEvent, rank, snippet, words } from '../data/search';
+import { describe, type EventStore } from '../data/store';
 
 const WAIT_MS = 300;
 const MAX_SHOWN = 100;

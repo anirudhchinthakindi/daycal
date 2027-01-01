@@ -1,8 +1,8 @@
 // The request wrapper is adapted from Google Calendar Tasks Sync (MIT, see THIRD_PARTY_NOTICES.md).
 import { requestUrl } from 'obsidian';
 import { SignInError } from './auth';
-import { TEST_CALENDARS } from './local';
-import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, type GoogleTime, modernColor, toDate } from './model';
+import { TEST_CALENDARS } from '../local';
+import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, type GoogleTime, modernColor, toDate } from '../data/model';
 
 const API = 'https://www.googleapis.com/calendar/v3';
 

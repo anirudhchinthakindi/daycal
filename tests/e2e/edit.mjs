@@ -261,12 +261,6 @@ await check('a weekly event can be made, and one date changed alone', async () =
   await f.getByRole('textbox', { name: 'Location', exact: true }).fill('Hall'); await button('Save').click(); await sleep(300); await shot('scope'); await answer('This event'); await settle();
   const all = await saved('Choir'); is(all.filter((e) => e.location === 'Hall').length, 1); is(all.filter((e) => e.recurrence).length, 1); await reset();
 });
-await check('offline, nothing can be changed', async () => {
-  await p(() => { window.net.offline = true; const v = window.app.workspace.getLeavesOfType('daycal')[0].view; v.refresh(); }); await sleep(500);
-  await openEvent('Choir'); is(await button('Edit').count(), 0); await page.getByText('Connect to the internet').first().waitFor(); await shot('offline');
-  await reset(); await page.getByLabel('Create event').click(); await sleep(300); is(await page.locator(`${area} form`).count(), 0);
-  await p(() => { window.net.offline = false; window.app.workspace.getLeavesOfType('daycal')[0].view.refresh(); }); await settle();
-});
 if (!phone) {
   await check('calendars can be reordered by dragging and with the arrow keys, and the order is kept', async () => {
     const names = () => page.locator('.daycal-calendar label').allInnerTexts(); const x = await names();

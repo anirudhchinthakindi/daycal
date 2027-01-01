@@ -1,11 +1,11 @@
 import { type App, setIcon } from 'obsidian';
 import { button, ChecklistEditor } from './checklist';
 import { reason } from './dialogs';
-import type { Change, When } from './edit';
-import type { CalendarEntry } from './google';
-import { addDays, addLink, type CalEvent, dayKey, findMeeting, formatReminder, fromPlain, type GoogleEvent, hasFormatting, parseDescription, toDate, toPlain, webUrl } from './model';
+import type { Change, When } from '../google/edit';
+import type { CalendarEntry } from '../google/google';
+import { addDays, addLink, type CalEvent, dayKey, findMeeting, formatReminder, fromPlain, type GoogleEvent, hasFormatting, parseDescription, toDate, toPlain, webUrl } from '../data/model';
 import { type Field, renderDescription, type Spot } from './panel';
-import { monthlyWeekdayText, noRepeat, ordinal, readRepeat, type Repeat, repeatText, writeRepeat } from './repeat';
+import { monthlyWeekdayText, noRepeat, ordinal, readRepeat, type Repeat, repeatText, writeRepeat } from '../data/repeat';
 
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
 const DAY_LETTERS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

@@ -1,7 +1,7 @@
 import { type App, Modal } from 'obsidian';
-import type { Ask, Scope } from './edit';
-import { GoogleError, type Send } from './google';
-import { type CalEvent, formatWhen, toPlain } from './model';
+import type { Ask, Scope } from '../google/edit';
+import { GoogleError, type Send } from '../google/google';
+import { type CalEvent, formatWhen, toPlain } from '../data/model';
 
 /** Why a change didn't work, in words. */
 export const reason = (e: unknown): string => {

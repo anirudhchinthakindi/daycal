@@ -1,6 +1,6 @@
 import type { Ask, Editor, Scope } from './edit';
 import { type GoogleCalendar, GoogleError, newEventId } from './google';
-import { addDays, type CalEvent, dayKey, toDate } from './model';
+import { addDays, type CalEvent, dayKey, toDate } from '../data/model';
 
 export interface Result {
 	name: string;

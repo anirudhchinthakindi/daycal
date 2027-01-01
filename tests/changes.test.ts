@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Changes } from '../src/changes';
+import { Changes } from '../src/data/changes';
 import { app, t, when } from './edit-helpers';
 
 /** The app in a box with its list of waiting changes, which is kept on a pretend disk. */

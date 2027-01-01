@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, toDate } from '../src/model';
-import { matches, matchesEvent, rank, snippet, words } from '../src/search';
+import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, toDate } from '../src/data/model';
+import { matches, matchesEvent, rank, snippet, words } from '../src/data/search';
 import { wall } from './fake-calendar';
 import { ev, setup } from './helpers';
 

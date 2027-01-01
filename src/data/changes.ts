@@ -1,7 +1,7 @@
-import { type Ask, Cancelled, type Change, type Done, draftOf, type Editor, preview } from './edit';
-import { type GoogleCalendar, GoogleError, type Send, UnsureError } from './google';
-import { type CalEvent, setTick } from './model';
-import { SignInError } from './auth';
+import { type Ask, Cancelled, type Change, type Done, draftOf, type Editor, preview } from '../google/edit';
+import { type GoogleCalendar, GoogleError, type Send, UnsureError } from '../google/google';
+import { type CalEvent, type GoogleEvent, setTick } from './model';
+import { SignInError } from '../google/auth';
 import { describe, type EventStore } from './store';
 
 /** A change made without internet. One per event: later changes to the same event are added to it. */
@@ -205,9 +205,18 @@ export class Changes {
 		else {
 			const { calendarId: to, ...rest } = change;
 			// If the earlier try got as far as the other calendar, only the rest is left to do.
-			const there = tried && to ? await this.google.get(to, base.id).catch((e) => (e instanceof GoogleError && (e.status === 404 || e.status === 410) ? null : Promise.reject(e))) : null;
+			const there = tried && to ? await this.find(to, base.id) : null;
 			if (there && there.status !== 'cancelled') await this.editor.change({ ...base, calendarId: to as string, etag: undefined }, rest, ask);
 			else await this.editor.change(base, change, ask);
+		}
+	}
+
+	private async find(calendarId: string, id: string): Promise<GoogleEvent | null> {
+		try {
+			return await this.google.get(calendarId, id);
+		} catch (e) {
+			if (e instanceof GoogleError && (e.status === 404 || e.status === 410)) return null;
+			throw e;
 		}
 	}
 

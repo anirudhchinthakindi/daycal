@@ -1,24 +1,23 @@
-import { Calendar, type CalendarOptions, type EventContentArg, type EventInput } from '@fullcalendar/core';
-import { addDays as addMarkerDays, DateProfileGenerator } from '@fullcalendar/core/internal';
+import { Calendar, type CalendarOptions, type EventInput } from '@fullcalendar/core';
 import dayGridPlugin from '@fullcalendar/daygrid';
-import interactionPlugin from '@fullcalendar/interaction';
 import listPlugin from '@fullcalendar/list';
-import timeGridPlugin from '@fullcalendar/timegrid';
-import { ItemView, Modal, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
-import { button as plainButton, dragRow } from './checklist';
+import { ItemView, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { button as plainButton } from './checklist';
 import { askIn, choose, reason } from './dialogs';
-import type { Waiting } from './changes';
-import { Cancelled, type Change, copiedFields, type Done, type When } from './edit';
+import { Cancelled, type Change, copiedFields, type Done, type When } from '../google/edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
-import { GoogleError, newEventId } from './google';
-import { describe } from './store';
-import { type EventLink, sameEvent } from './link';
-import type DayCal from './main';
-import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from './model';
+import { GoogleError, newEventId } from '../google/google';
+import { describe } from '../data/store';
+import { type EventLink, sameEvent } from '../data/link';
+import type DayCal from '../main';
+import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from '../data/model';
 import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { SearchPane } from './searchpane';
 import { Slider } from './slide';
 import { type Action, bubble, onHold, skipNextClick } from './hold';
+import { dragging, SLIDING, sliding } from './gridkit';
+import { dayHeading, eventText, twoZones } from './gridtext';
+import { CalendarsSheet, EventSheet, renderCalendarList, ShortcutsModal, WaitingModal } from './sheets';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
 
 export const VIEW_TYPE = 'daycal';
@@ -36,51 +35,6 @@ const REFRESH_MS = 60_000;
 
 const WIDE_VIEWS = [['timeGridDay', 'Day'], ['timeGridWeek', 'Week'], ['dayGridMonth', 'Month'], ['agenda', 'Agenda']] as const;
 const PHONE_VIEWS = [['timeGridDay', 'Day'], ['threeDay', '3-day'], ['agenda', 'Agenda']] as const;
-
-/**
- * FullCalendar measures drags from the middle of the event's first row. Here a row is two 15-minute steps, so every
- * drag would land a step late. It has a setting for this, but fills it in itself instead of offering it as an option.
- */
-const dragging: typeof interactionPlugin = {
-	...interactionPlugin,
-	componentInteractions: interactionPlugin.componentInteractions.map(
-		(Base) =>
-			class extends Base {
-				constructor(settings: ConstructorParameters<typeof Base>[0]) {
-					super({ ...settings, useEventCenter: false });
-				}
-			},
-	),
-};
-
-/** Days on screen, and days drawn beyond each edge so there is something to slide to. */
-const SLIDING: Record<string, { days: number; spare: number }> = {
-	timeGridDay: { days: 1, spare: 3 },
-	threeDay: { days: 3, spare: 6 },
-	timeGridWeek: { days: 7, spare: 7 },
-};
-/** FullCalendar already draws days around a month this way. Its range for the other views has no option, only this class. */
-const sliding: typeof timeGridPlugin = {
-	...timeGridPlugin,
-	views: {
-		...timeGridPlugin.views,
-		...Object.fromEntries(
-			Object.entries(SLIDING).map(([type, { days, spare }]) => [
-				type,
-				{
-					type: 'timeGrid',
-					duration: { days },
-					dateAlignment: 'day',
-					dateProfileGeneratorClass: class extends DateProfileGenerator {
-						buildRenderRange(range: { start: Date; end: Date }) {
-							return { start: addMarkerDays(range.start, -spare), end: addMarkerDays(range.end, spare) };
-						}
-					},
-				},
-			]),
-		),
-	},
-};
 
 /** The event behind each element on the grid. */
 const events = new WeakMap<HTMLElement, CalEvent>();
@@ -1249,209 +1203,3 @@ export class CalendarView extends ItemView {
 		this.update();
 	}
 }
-
-/** The iPhone's bottom sheet, for one event or the form. */
-class EventSheet extends Modal {
-	constructor(
-		private view: CalendarView,
-		private closed: () => void,
-	) {
-		super(view.app);
-		this.modalEl.addClass('daycal-sheet');
-		// The keyboard takes half the screen, so the box being typed in moves clear of it.
-		this.contentEl.addEventListener('focusin', (e) => {
-			const box = e.target as HTMLElement;
-			if (box.matches('input:not([type=checkbox]), textarea')) window.setTimeout(() => box.isConnected && box.scrollIntoView({ block: 'center' }), 350);
-		});
-	}
-
-	private clear(name: string): void {
-		this.modalEl.setAttribute('aria-label', name);
-		this.contentEl.empty();
-	}
-
-	show(e: CalEvent, back: (() => void) | null): void {
-		const scroll = this.contentEl.scrollTop;
-		this.clear(e.title);
-		if (back) this.contentEl.createEl('button', { text: 'Back to results', cls: 'daycal-plain' }).addEventListener('click', back);
-		this.view.titleOf(this.contentEl, e);
-		this.view.fillEvent(this.contentEl, e);
-		this.contentEl.scrollTop = scroll;
-	}
-
-	showForm(name: string, form: HTMLElement): void {
-		this.clear(name);
-		this.contentEl.createEl('h2', { text: name });
-		this.contentEl.append(form);
-		this.contentEl.scrollTop = 0;
-	}
-
-	onClose(): void {
-		this.contentEl.empty();
-		this.closed();
-	}
-}
-
-/** Changes that haven't reached Google yet. */
-class WaitingModal extends Modal {
-	private stop = () => {};
-	constructor(private plugin: DayCal) {
-		super(plugin.app);
-		this.modalEl.addClass('daycal-question');
-		this.setTitle('Waiting to sync');
-	}
-
-	onOpen(): void {
-		const draw = () => {
-			const { changes } = this.plugin;
-			const el = this.contentEl;
-			el.empty();
-			if (!changes.waiting.length) return void el.createEl('p', { text: 'Everything is synced.' });
-			el.createEl('p', { cls: 'daycal-muted', text: 'These changes are saved on this device only. They sync while Obsidian is open and there\'s internet.' });
-			for (const w of changes.waiting) {
-				const e = changes.look(w);
-				const row = el.createDiv({ cls: 'daycal-queued' });
-				row.createDiv({ cls: 'is-bold', text: e.title });
-				row.createDiv({ cls: 'daycal-muted', text: `${{ create: 'New event', change: 'Changed', remove: 'Deleted' }[w.kind]}. ${formatWhen(e)}` });
-				if (w.problem) row.createDiv({ text: w.problem });
-				const bar = row.createDiv({ cls: 'daycal-choices' });
-				if (w.problem) bar.createEl('button', { text: 'Try again' }).addEventListener('click', () => void this.plugin.sync(w));
-				bar.createEl('button', { text: 'Discard change' }).addEventListener('click', () => void this.discard(w, e));
-			}
-		};
-		draw();
-		this.stop = this.plugin.store.listen(draw);
-	}
-
-	private async discard(w: Waiting, e: CalEvent): Promise<void> {
-		if (await choose(this.app, 'Discard this change?', `${e.title} goes back to how it is in Google Calendar.${w.kind === 'create' ? ' This new event will be gone.' : ''}`, [{ label: 'Discard change', value: true, style: 'mod-warning' }], 'Keep it'))
-			await this.plugin.inTurn(async () => this.plugin.changes.discard(w));
-	}
-
-	onClose(): void {
-		this.stop();
-		this.contentEl.empty();
-	}
-}
-
-class CalendarsSheet extends Modal {
-	constructor(private view: CalendarView) {
-		super(view.app);
-		this.modalEl.addClass('daycal-sheet');
-		this.setTitle('Calendars');
-	}
-
-	onOpen(): void {
-		renderCalendarList(this.contentEl.createDiv({ cls: 'daycal-calendars' }), this.view);
-	}
-}
-
-function renderCalendarList(el: HTMLElement, view: CalendarView): void {
-	const { calendars, hidden } = view.store;
-	const signature = JSON.stringify([calendars, [...hidden]]);
-	if (el.dataset.shown === signature || el.querySelector('.is-dragged')) return;
-	el.dataset.shown = signature;
-	el.empty();
-	for (const c of calendars) {
-		const line = el.createDiv({ cls: 'daycal-calendar', attr: { 'data-id': c.id } });
-		const row = line.createEl('label');
-		const box = row.createEl('input', { type: 'checkbox' });
-		box.checked = !hidden.has(c.id);
-		// The border too, so a calendar that's turned off still shows its color.
-		for (const part of ['color', 'color-hover', 'border-color', 'border-color-hover']) box.style.setProperty(`--checkbox-${part}`, c.color);
-		box.addEventListener('change', () => view.setShown(c.id, box.checked));
-		row.createSpan({ text: c.name });
-		const grip = plainButton(line, { cls: 'clickable-icon daycal-grip', attr: { 'aria-label': `Move ${c.name}. Drag, or use the up and down arrows.` } });
-		setIcon(grip, 'grip-vertical');
-		const shift = (by: 1 | -1) => {
-			const other = by < 0 ? line.previousElementSibling : line.nextElementSibling;
-			// The neighbor moves, not this row, which would otherwise lose the pointer and the focus.
-			if (other && by < 0) line.after(other);
-			else if (other) line.before(other);
-			return !!other;
-		};
-		const done = () => view.store.setOrder(Array.from(el.children, (x) => (x as HTMLElement).dataset.id as string));
-		dragRow(grip, line, shift, done);
-		grip.addEventListener('keydown', (e) => {
-			if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-			e.preventDefault();
-			if (!shift(e.key === 'ArrowUp' ? -1 : 1)) return;
-			done();
-			// The list was drawn again.
-			Array.from(el.querySelectorAll<HTMLElement>('[data-id]')).find((x) => x.dataset.id === c.id)?.querySelector('button')?.focus();
-		});
-	}
-}
-
-const SHORTCUTS: Array<[string, string]> = [
-	['T', 'Go to today'],
-	['D, W, M or A', 'Day, week, month or agenda'],
-	['← or K', 'Go back'],
-	['→ or J', 'Go forward'],
-	['C', 'Create an event'],
-	['E', 'Edit the open event'],
-	['Delete', 'Delete the open event'],
-	['⌘X, ⌘C', 'Cut or copy the open event'],
-	['⌘V', 'Paste at the mouse pointer'],
-	['⌘D', 'Duplicate the open event'],
-	['⌘Z', 'Undo the last move or paste'],
-	['/', 'Search'],
-	['⌘Enter', 'Save the form'],
-	['Esc', 'Close the panel'],
-	['?', 'Show this list'],
-];
-
-class ShortcutsModal extends Modal {
-	onOpen(): void {
-		this.setTitle('Keyboard shortcuts');
-		const list = this.contentEl.createEl('dl', { cls: 'daycal-keys' });
-		for (const [keys, text] of SHORTCUTS) {
-			list.createEl('dt').createEl('kbd', { text: Platform.isMacOS ? keys : keys.replace('⌘', 'Ctrl+') });
-			list.createEl('dd', { text });
-		}
-		this.contentEl.createEl('p', { cls: 'daycal-muted', text: 'These work when the calendar is in front and you aren\'t typing.' });
-	}
-}
-
-// ---- Text inside the grid ----
-
-function eventText(a: EventContentArg): Node[] {
-	const e = a.event.extendedProps.source as CalEvent | undefined;
-	if (!e) return [createSpan({ cls: 'daycal-title', text: 'New event' }), createSpan({ cls: 'daycal-time', text: hours(a) })];
-	const title = createSpan({ cls: 'daycal-title', text: e.title });
-	if (a.view.type === 'agenda') return e.location && !/^https?:/i.test(e.location) ? [title, createSpan({ cls: 'daycal-muted', text: e.location })] : [title];
-	const text = hours(a);
-	return text ? [title, createSpan({ cls: 'daycal-time', text })] : [title];
-}
-
-/** Such as "1 – 2:30 PM". FullCalendar can write this too, but it prepares a new format for every event it draws. */
-function hours({ event, view }: EventContentArg): string {
-	const { start, end, allDay } = event;
-	if (allDay || !start) return '';
-	const clock = (d: Date) => {
-		const hour = format(d, { hour: 'numeric' });
-		return d.getMinutes() || /^\d+$/.test(hour) ? format(d, { hour: 'numeric', minute: '2-digit' }) : hour;
-	};
-	const from = clock(start);
-	if (view.type === 'dayGridMonth' || !end || +end === +start) return from;
-	const to = clock(end);
-	const half = / ?[AP]M$/i;
-	return `${half.exec(from)?.[0] === half.exec(to)?.[0] ? from.replace(half, '') : from} – ${to}`;
-}
-
-function dayHeading(d: Date): Node[] {
-	return [
-		createSpan({ text: format(d, { weekday: 'short' }) }),
-		createSpan({ cls: 'daycal-heading-number', text: String(d.getDate()) }),
-	];
-}
-
-/** The hour in both zones. In a week when a zone changes its clocks, it is right for the first day shown. */
-function twoZones(text: string, slot: Date, first: Date | undefined, zone: string): Node[] {
-	const day = first ?? new Date();
-	const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.getHours(), slot.getMinutes());
-	const other = at.toLocaleTimeString([], { hour: 'numeric', ...(offsetHasMinutes(at, zone) ? { minute: '2-digit' } : {}), timeZone: zone });
-	return [createSpan({ cls: 'daycal-zone', text: other }), createSpan({ text })];
-}
-const offsetHasMinutes = (at: Date, zone: string) =>
-	Number(at.toLocaleTimeString('en-US', { minute: 'numeric', timeZone: zone })) !== at.getMinutes();

@@ -1,7 +1,7 @@
 // Editing cases kept aside: run and reported separately, never used to adjust the code.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fromPlain, parseDescription, setTick, toPlain } from '../src/model';
+import { fromPlain, parseDescription, setTick, toPlain } from '../src/data/model';
 import { app, local, NY, t, when } from './edit-helpers';
 import { wall } from './fake-calendar';
 

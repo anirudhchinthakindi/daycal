@@ -51,8 +51,9 @@ for (let i = 0; i < 400; i++) add(['events', 'tasks', 'important'][i % 3] as str
 add('events', 'Museum tour', -2000, '10:00', '11:00');
 add('hidden', 'Old final exam', -200, '10:00', '12:00');
 
-const net = { offline: false, latency: 60, cal, log: [] as string[] };
-(window as unknown as { net: typeof net }).net = net;
+const fresh = { offline: false, latency: 60, cal, log: [] as string[] };
+/** Google outlives a restart of the plugin. */
+const net = ((window as unknown as { net?: typeof fresh }).net ??= fresh);
 
 const requestUrl = async (r: { url: string; method?: string; headers?: Record<string, string>; body?: string }) => {
 	await new Promise((done) => setTimeout(done, net.latency));
@@ -61,6 +62,6 @@ const requestUrl = async (r: { url: string; method?: string; headers?: Record<st
 	net.log.push(`${r.method ?? 'GET'} ${url.hostname}${url.pathname}`);
 	if (url.hostname === 'oauth2.googleapis.com') return { status: 200, text: JSON.stringify({ access_token: 'x', expires_in: 3600, scope: 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly' }) };
 	if (url.pathname.endsWith('/calendarList')) return { status: 200, text: JSON.stringify({ items: calendars }) };
-	return cal.handle({ ...r, method: r.method ?? 'GET' });
+	return net.cal.handle({ ...r, method: r.method ?? 'GET' });
 };
 module.exports = { ...require('obsidian-app'), requestUrl };

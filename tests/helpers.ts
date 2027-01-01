@@ -1,6 +1,6 @@
-import { GoogleCalendar } from '../src/google';
-import { type CalEvent, fromGoogle, type GoogleEvent } from '../src/model';
-import { EventStore } from '../src/store';
+import { GoogleCalendar } from '../src/google/google';
+import { type CalEvent, fromGoogle, type GoogleEvent } from '../src/data/model';
+import { EventStore } from '../src/data/store';
 import { FakeCalendar } from './fake-calendar';
 import { setRequestUrl } from './obsidian-stub';
 

@@ -132,10 +132,27 @@ button.daycal-plain {
 .daycal-status:empty::before {
 	content: '\00a0';
 }
-button.daycal-waiting {
-	margin-inline-start: 8px;
+.daycal-status button.daycal-waiting {
+	display: inline;
+	height: auto;
+	min-height: 0;
+	padding: 2px 4px;
+	margin-inline-start: 4px;
+	background: none;
+	border: 0;
+	box-shadow: none;
 	color: var(--text-accent);
 	font-size: inherit;
+	text-decoration: underline;
+}
+/* A finger needs more room than the words take. */
+.is-narrow .daycal-status button.daycal-waiting {
+	position: relative;
+}
+.is-narrow .daycal-status button.daycal-waiting::after {
+	content: '';
+	position: absolute;
+	inset: -12px -8px;
 }
 .daycal-queued {
 	padding: 10px 0;

@@ -1,8 +1,8 @@
 import { type Body, type GoogleCalendar, GoogleError, newEventId, type Send, timeOf, UnsureError } from './google';
-import { type EventLink, joinId, plannedAt, splitId } from './link';
-import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from './model';
-import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from './repeat';
-import type { Alter, EventStore } from './store';
+import { type EventLink, joinId, plannedAt, splitId } from '../data/link';
+import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
+import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from '../data/repeat';
+import type { Alter, EventStore } from '../data/store';
 
 export type Scope = 'this' | 'following' | 'all';
 export type Reply = 'accepted' | 'declined' | 'tentative';

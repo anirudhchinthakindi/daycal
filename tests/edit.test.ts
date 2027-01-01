@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cancelled } from '../src/edit';
-import { newEventId } from '../src/google';
-import { addLink, fromPlain, hasFormatting, parseDescription, setTick, toPlain } from '../src/model';
-import { fitUntil, moveRule, readRepeat, repeatText, restOf, skipped, writeRepeat } from '../src/repeat';
-import { liveChecks } from '../src/livecheck';
+import { Cancelled } from '../src/google/edit';
+import { newEventId } from '../src/google/google';
+import { addLink, fromPlain, hasFormatting, parseDescription, setTick, toPlain } from '../src/data/model';
+import { fitUntil, moveRule, readRepeat, repeatText, restOf, skipped, writeRepeat } from '../src/data/repeat';
+import { liveChecks } from '../src/google/livecheck';
 import { app, FROM, NY, t, TO, when } from './edit-helpers';
 
 const tuesdays = ['01-05', '01-12', '01-19', '01-26', '02-02', '02-09', '02-16', '02-23'];

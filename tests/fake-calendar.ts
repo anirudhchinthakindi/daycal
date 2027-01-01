@@ -1,4 +1,4 @@
-import type { GoogleEvent } from '../src/model';
+import type { GoogleEvent } from '../src/data/model';
 
 const H = 3_600_000;
 const pad = (n: number) => String(n).padStart(2, '0');

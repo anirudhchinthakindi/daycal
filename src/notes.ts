@@ -1,8 +1,8 @@
 import { type App, FuzzySuggestModal, MarkdownView, Menu, moment, normalizePath, Notice, setIcon, TFile } from 'obsidian';
-import { button } from './checklist';
-import { choose } from './dialogs';
-import { cleanTitle, type EventLink, fillTemplate, parseLink, sameEvent } from './link';
-import { type CalEvent, dayKey, toDate } from './model';
+import { button } from './ui/checklist';
+import { choose } from './ui/dialogs';
+import { cleanTitle, type EventLink, fillTemplate, parseLink, sameEvent } from './data/link';
+import { type CalEvent, dayKey, toDate } from './data/model';
 
 /** The property that ties a note to an event, as `calendar ID/event ID`. It is the only place a link is kept. */
 const KEY = 'event';

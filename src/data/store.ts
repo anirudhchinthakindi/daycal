@@ -1,7 +1,7 @@
 import type { App } from 'obsidian';
-import { SignInError } from './auth';
-import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from './google';
-import { TEST_CALENDARS } from './local';
+import { SignInError } from '../google/auth';
+import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from '../google/google';
+import { TEST_CALENDARS } from '../local';
 import { addDays, type CalEvent, monthsBetween, monthStart, overlaps, toDate } from './model';
 
 const PREFIX = 'daycal:';
