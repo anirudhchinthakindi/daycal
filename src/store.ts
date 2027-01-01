@@ -1,7 +1,8 @@
 import type { App } from 'obsidian';
 import { SignInError } from './auth';
 import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from './google';
-import { addDays, type CalEvent, monthsBetween, monthStart, overlaps } from './model';
+import { WRITABLE_CALENDARS } from './local';
+import { addDays, type CalEvent, monthsBetween, monthStart, overlaps, toDate } from './model';
 
 const PREFIX = 'vault-calendar:';
 /** iPhone allows a page about 5 MB in all. Month data beyond this many characters is dropped, oldest use first. */
@@ -12,6 +13,13 @@ type Month = Record<string, CalEvent[]>;
 interface Index {
 	months: Record<string, { size: number; used: number }>;
 	updatedAt: number;
+}
+
+/** What a change does to each event: a new version, null to take it away, or the event itself if it isn't touched. */
+export type Alter = (e: CalEvent) => CalEvent | null;
+interface Preview {
+	alter: Alter;
+	add: CalEvent[];
 }
 
 export type Problem = { kind: 'offline' | 'signin' | 'some' | 'error'; text: string };
@@ -28,12 +36,16 @@ export class EventStore {
 	private applied = new Map<string, number>();
 	private requests = 0;
 	private generation = 0;
+	/** Changes shown before Google has answered. */
+	private previews = new Set<Preview>();
+	/** Answers to requests made before the last change are old news. */
+	private floor = 0;
 
 	constructor(
 		private app: App,
 		private google: GoogleCalendar,
 	) {
-		this.calendars = (this.read('calendars') as CalendarEntry[] | null) ?? [];
+		this.calendars = this.sorted((this.read('calendars') as CalendarEntry[] | null) ?? []);
 		this.index = (this.read('index') as Index | null) ?? { months: {}, updatedAt: 0 };
 	}
 
@@ -72,6 +84,18 @@ export class EventStore {
 		this.onChange();
 	}
 
+	/** Calendars in the person's own order. New ones go last. */
+	private sorted(calendars: CalendarEntry[]): CalendarEntry[] {
+		const order = (this.read('order') as string[] | null) ?? [];
+		const at = (c: CalendarEntry) => (order.indexOf(c.id) + 1 || order.length + 1);
+		return [...calendars].sort((a, b) => at(a) - at(b));
+	}
+	setOrder(ids: string[]): void {
+		this.app.saveLocalStorage(`${PREFIX}order`, ids);
+		this.calendars = this.sorted(this.calendars);
+		this.onChange();
+	}
+
 	private month(key: string): Month {
 		let m = this.months.get(key);
 		if (!m) {
@@ -87,8 +111,76 @@ export class EventStore {
 		const out = new Map<string, CalEvent>();
 		for (const key of monthsBetween(from, to))
 			for (const [id, events] of Object.entries(this.month(key)))
-				if (!hidden.has(id)) for (const e of events) if (overlaps(e, from, to)) out.set(`${id}/${e.id}`, e);
-		return [...out.values()];
+				if (!hidden.has(id)) for (const e of events) out.set(`${id}/${e.id}`, e);
+		return this.previewed([...out.values()]).filter((e) => !hidden.has(e.calendarId) && overlaps(e, from, to));
+	}
+
+	private previewed(events: CalEvent[]): CalEvent[] {
+		for (const p of this.previews) events = [...events.flatMap((e) => p.alter(e) ?? []), ...p.add];
+		return events;
+	}
+
+	/** Shows a change at once. Afterwards it is either kept, with what Google saved, or taken back. */
+	preview(alter: Alter, add: CalEvent[] = []): { keep: (alter?: Alter, add?: CalEvent[]) => void; drop: () => void } {
+		const p: Preview = { alter, add };
+		this.previews.add(p);
+		this.onChange();
+		const end = () => this.previews.delete(p);
+		return {
+			keep: (alter = p.alter, add = p.add) => {
+				if (!end()) return;
+				this.floor = this.requests;
+				const changed = new Set<string>();
+				const put = (e: CalEvent) => {
+					for (const key of monthsBetween(toDate(e.start), toDate(e.end))) {
+						if (!this.index.months[key] && !this.months.has(key)) continue;
+						const month = this.month(key);
+						month[e.calendarId] = [...(month[e.calendarId] ?? []).filter((x) => x.id !== e.id), ...(overlaps(e, monthStart(key), monthStart(key, 1)) ? [e] : [])];
+						changed.add(key);
+					}
+				};
+				const moved: CalEvent[] = [];
+				for (const key of new Set([...Object.keys(this.index.months), ...this.months.keys()])) {
+					const month = this.month(key);
+					for (const [id, events] of Object.entries(month))
+						month[id] = events.filter((e) => {
+							const now = alter(e);
+							if (now === e) return true;
+							changed.add(key);
+							if (now) moved.push(now);
+							return false;
+						});
+				}
+				for (const e of [...moved, ...add]) put(e);
+				this.persist([...changed]);
+				this.onChange();
+			},
+			drop: () => {
+				end();
+				this.onChange();
+			},
+		};
+	}
+
+	/** Why an event can't be changed here, or an empty string if it can. */
+	locked(e: CalEvent): string {
+		return this.lockedReply(e) || e.fixed || '';
+	}
+	/** Why an invitation can't be answered here. A guest can answer even when only the organizer can change the event. */
+	lockedReply(e: CalEvent): string {
+		return this.offline ? 'Connect to the internet to change events.' : this.lockedCalendar(e.calendarId);
+	}
+	get offline(): boolean {
+		return !navigator.onLine || this.problem?.kind === 'offline';
+	}
+	lockedCalendar(id: string): string {
+		const c = this.calendars.find((x) => x.id === id);
+		if (!c?.canEdit) return 'You can only view this calendar.';
+		return WRITABLE_CALENDARS.includes(id) ? '' : 'For now, this plugin can only change your test calendars.';
+	}
+	/** Calendars an event can be made in or moved to. */
+	get open(): CalendarEntry[] {
+		return this.calendars.filter((c) => !this.lockedCalendar(c.id));
 	}
 
 	/** Everything saved on this device, hidden calendars included, for search. */
@@ -96,7 +188,7 @@ export class EventStore {
 		const out = new Map<string, CalEvent>();
 		for (const key of new Set([...Object.keys(this.index.months), ...this.months.keys()]))
 			for (const [id, events] of Object.entries(this.month(key))) for (const e of events) out.set(`${id}/${e.id}`, e);
-		return [...out.values()];
+		return this.previewed([...out.values()]);
 	}
 
 	/** Fetches the months around a range for every shown calendar. What was saved stays visible meanwhile. */
@@ -111,7 +203,7 @@ export class EventStore {
 		try {
 			const calendars = await this.google.calendars();
 			if (generation !== this.generation) return;
-			this.calendars = calendars;
+			this.calendars = this.sorted(calendars);
 			this.save('calendars', calendars);
 			const hidden = this.hidden;
 			const failed: unknown[] = [];
@@ -122,7 +214,7 @@ export class EventStore {
 					if (generation !== this.generation) return;
 					for (const key of keys) {
 						const slot = `${key}/${c.id}`;
-						if ((this.applied.get(slot) ?? 0) > request) continue;
+						if ((this.applied.get(slot) ?? 0) > request || request <= this.floor) continue;
 						this.applied.set(slot, request);
 						this.month(key)[c.id] = events.filter((e) => overlaps(e, monthStart(key), monthStart(key, 1)));
 					}
@@ -184,9 +276,10 @@ export class EventStore {
 	clear(): void {
 		this.generation++;
 		for (const key of Object.keys(this.index.months)) this.app.saveLocalStorage(`${PREFIX}m:${key}`, null);
-		for (const key of ['index', 'calendars', 'hidden', 'view']) this.app.saveLocalStorage(PREFIX + key, null);
+		for (const key of ['index', 'calendars', 'hidden', 'order', 'view']) this.app.saveLocalStorage(PREFIX + key, null);
 		this.months.clear();
 		this.applied.clear();
+		this.previews.clear();
 		this.calendars = [];
 		this.index = { months: {}, updatedAt: 0 };
 		this.problem = null;

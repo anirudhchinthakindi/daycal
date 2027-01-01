@@ -91,7 +91,8 @@ button.vault-calendar-plain {
 	padding: 8px 12px;
 }
 .vault-calendar-bar h2 {
-	flex: 1 0 auto;
+	flex: 1 1 11em;
+	min-width: 0;
 	font-size: var(--font-ui-large);
 	font-weight: var(--font-semibold);
 	white-space: nowrap;
@@ -187,7 +188,18 @@ button.vault-calendar-plain {
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
+.vault-calendar-calendar {
+	display: flex;
+	align-items: center;
+	border-radius: 4px;
+}
+.vault-calendar-calendar.is-dragged,
+.vault-calendar-row.is-dragged {
+	background: var(--background-modifier-hover);
+}
 .vault-calendar-calendars label {
+	flex: 1;
+	min-width: 0;
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -203,10 +215,36 @@ button.vault-calendar-plain {
 .vault-calendar-pane {
 	flex: 1;
 	min-height: 0;
-	overflow: hidden;
+	/* Unlike hidden, clip can't be scrolled by the browser when it looks for a focused event. */
+	overflow: clip;
 }
 .vault-calendar-grid {
 	height: 100%;
+}
+/* The days are wider than the screen and slide under the hours, which stay. */
+.vault-calendar .is-sliding {
+	will-change: transform;
+}
+.vault-calendar .is-sliding .fc-timegrid-slots {
+	z-index: auto;
+}
+.vault-calendar .is-sliding .fc-timegrid-axis,
+.vault-calendar .is-sliding .fc-timegrid-slot-label {
+	position: relative;
+	z-index: 7;
+	background: var(--background-primary);
+}
+/* Holds only the mark for the time now, in front of the hours. */
+.vault-calendar .is-sliding .fc-timegrid-col.fc-timegrid-axis {
+	z-index: 8;
+	background: none;
+	pointer-events: none;
+}
+.vault-calendar .is-sliding .fc-scroller {
+	scrollbar-width: none;
+}
+.vault-calendar .is-sliding .fc-scroller::-webkit-scrollbar {
+	display: none;
 }
 .vault-calendar .fc {
 	--fc-border-color: var(--background-modifier-border);
@@ -287,6 +325,11 @@ button.vault-calendar-plain {
 	color: var(--text-normal);
 	overflow: hidden;
 }
+/* The words are redrawn when a long press starts. If a finger began on them, its moves would be lost and the page would scroll. */
+.vault-calendar .fc .fc-event .fc-event-main,
+.vault-calendar .fc .fc-event .fc-event-main * {
+	pointer-events: none;
+}
 .vault-calendar .fc .fc-event.is-past {
 	background: color-mix(in srgb, var(--vault-calendar-color, gray) 11%, var(--background-primary));
 }
@@ -351,6 +394,21 @@ button.vault-calendar-plain {
 	max-height: 60%;
 	overflow-y: auto;
 	max-width: 280px;
+}
+
+/* Both edges can be pulled, over more than the thin line that shows. */
+.vault-calendar .fc .fc-timegrid-event .fc-event-resizer {
+	height: 8px;
+	z-index: 5;
+}
+.vault-calendar .fc .fc-timegrid-event .fc-event-resizer-start {
+	top: -4px;
+}
+.vault-calendar .fc .fc-timegrid-event .fc-event-resizer-end {
+	bottom: -2px;
+}
+.vault-calendar .fc .fc-timegrid-event-short .fc-event-resizer {
+	height: 6px;
 }
 
 /* Agenda */
@@ -430,6 +488,12 @@ a.vault-calendar-join {
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
 }
+.vault-calendar-meeting {
+	margin-top: 4px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	user-select: text;
+}
 .vault-calendar-side section,
 .vault-calendar-sheet section {
 	margin-top: 16px;
@@ -447,18 +511,9 @@ a.vault-calendar-join {
 	line-height: 1.45;
 	white-space: pre-wrap;
 }
-.vault-calendar-line.is-todo,
-.vault-calendar-line.is-done {
-	display: flex;
-	gap: 8px;
-}
 .vault-calendar-line input {
 	flex: none;
 	margin: 2px 0 0;
-}
-.vault-calendar-line.is-done > span {
-	color: var(--text-muted);
-	text-decoration: line-through;
 }
 .vault-calendar-line.is-bullet {
 	display: list-item;
@@ -679,4 +734,320 @@ a.vault-calendar-join {
 }
 .is-floating-nav .is-narrow .vault-calendar-results {
 	padding-bottom: calc(var(--navbar-height, 0px) + var(--navbar-bottom-offset, 0px) + 12px);
+}
+
+/* ---- Changing events ---- */
+.vault-calendar-in select.dropdown {
+	flex: 1;
+	min-width: 0;
+	text-overflow: ellipsis;
+}
+.vault-calendar-actions,
+.vault-calendar-reply {
+	display: flex;
+	gap: 8px;
+	margin-top: 10px;
+}
+.vault-calendar-reply button[aria-pressed='true'],
+.vault-calendar-weekdays button[aria-pressed='true'] {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+.vault-calendar-why {
+	margin: 6px 0 0;
+}
+.vault-calendar-line label {
+	display: flex;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+}
+.vault-calendar-line label > span {
+	min-width: 0;
+}
+.vault-calendar-line.is-done label > span {
+	color: var(--text-muted);
+	text-decoration: line-through;
+}
+button.vault-calendar-undo {
+	margin-left: 8px;
+}
+
+.vault-calendar-form {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-top: 10px;
+}
+.vault-calendar-form section {
+	margin-top: 6px;
+	gap: 6px;
+}
+.vault-calendar-form input:not([type='checkbox']):not([type='number']),
+.vault-calendar-form textarea,
+.vault-calendar-form section > select {
+	width: 100%;
+	min-width: 0;
+}
+.vault-calendar-form .vault-calendar-form-title {
+	height: auto;
+	padding: 6px 8px;
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+}
+.vault-calendar-form input[type='time'] {
+	height: var(--input-height);
+	padding: var(--size-4-1) var(--size-4-2);
+	font-family: inherit;
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+	background: var(--background-modifier-form-field);
+	border: var(--input-border-width) solid var(--background-modifier-border);
+	border-radius: var(--input-radius);
+}
+/* The browser's own clock icon takes the room that AM and PM need. */
+.vault-calendar-form input[type='time']::-webkit-calendar-picker-indicator {
+	display: none;
+}
+.vault-calendar-times {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 8em);
+	gap: 6px;
+}
+.is-all-day .vault-calendar-times input[type='time'] {
+	display: none;
+}
+.vault-calendar-check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: fit-content;
+}
+.vault-calendar-check input {
+	margin: 0;
+}
+.vault-calendar-repeat {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.vault-calendar-repeat:empty {
+	display: none;
+}
+.vault-calendar-repeat input[type='number'] {
+	width: 4.5em;
+}
+.vault-calendar-weekdays {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: 4px;
+}
+.vault-calendar-weekdays button {
+	padding: 0;
+}
+.vault-calendar-tools {
+	display: flex;
+	gap: 4px;
+	margin-top: -26px;
+	align-self: flex-end;
+}
+.vault-calendar-tools button {
+	height: 24px;
+	padding: 0 8px;
+	font-size: var(--font-ui-smaller);
+}
+.vault-calendar-editor {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--input-radius);
+	background: var(--background-modifier-form-field);
+	padding: 4px;
+}
+.vault-calendar-editor:focus-within {
+	border-color: var(--background-modifier-border-focus);
+}
+.vault-calendar-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px;
+	border-radius: 4px;
+}
+.vault-calendar-form .vault-calendar-row textarea {
+	flex: 1;
+	min-height: 0;
+	padding: 4px;
+	line-height: 1.45;
+	resize: none;
+	overflow: hidden;
+	border: 0;
+	background: none;
+	box-shadow: none;
+}
+.vault-calendar-row:only-child:not(.is-item) textarea {
+	min-height: 5em;
+}
+.vault-calendar-row input[type='checkbox'] {
+	flex: none;
+	margin: 7px 2px 0;
+}
+.vault-calendar-grip {
+	flex: none;
+	display: flex;
+	align-items: center;
+	height: 28px;
+	color: var(--text-faint);
+	cursor: grab;
+	touch-action: none;
+	--icon-size: 14px;
+}
+button.vault-calendar-plus {
+	align-self: flex-start;
+	background: none;
+	box-shadow: none;
+	border: 0;
+	padding: 4px 6px;
+	margin-left: -6px;
+	color: var(--text-muted);
+}
+.vault-calendar-entry,
+.vault-calendar-ask {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.vault-calendar-entry span {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.vault-calendar-ask {
+	flex-wrap: wrap;
+}
+.vault-calendar-form .vault-calendar-ask input {
+	flex: 1 1 100%;
+}
+.vault-calendar-form-status {
+	margin: 0;
+	color: var(--text-muted);
+}
+.vault-calendar-form-status:empty {
+	display: none;
+}
+.vault-calendar-form-status.is-problem {
+	color: var(--text-error);
+}
+/* Save stays in reach at the bottom of a long form. */
+.vault-calendar-form-bar {
+	position: sticky;
+	bottom: -24px;
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin: 0 -16px -24px;
+	padding: 10px 16px 14px;
+	background: var(--background-primary);
+	border-top: 1px solid var(--background-modifier-border);
+}
+/* Obsidian's status bar sits over the bottom right corner on a Mac. */
+.vault-calendar-side .vault-calendar-form-bar {
+	padding-bottom: 34px;
+}
+
+.vault-calendar-keys {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 8px 16px;
+	margin: 0;
+}
+.vault-calendar-keys dd {
+	margin: 0;
+}
+
+.vault-calendar-choices {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+.vault-calendar-versions {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 12px;
+}
+.vault-calendar-versions section {
+	min-width: 0;
+	padding: 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	max-height: 40vh;
+	overflow-y: auto;
+}
+.vault-calendar-versions h3,
+.vault-calendar-versions p {
+	margin: 0 0 4px;
+	font-size: inherit;
+}
+.vault-calendar-versions .is-bold {
+	font-weight: var(--font-bold);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	button.vault-calendar-plus:hover {
+		color: var(--text-normal);
+		background: var(--background-modifier-hover);
+	}
+}
+
+/* iPhone. Text under 16px makes iOS zoom in on a box. */
+.vault-calendar-sheet input:not([type='checkbox']),
+.vault-calendar-sheet textarea,
+.vault-calendar-sheet select {
+	font-size: 16px !important;
+}
+.vault-calendar-sheet input:not([type='checkbox']),
+.vault-calendar-sheet select,
+.vault-calendar-sheet .vault-calendar-check,
+.vault-calendar-sheet .vault-calendar-line label,
+.vault-calendar-question.modal button {
+	min-height: 44px;
+}
+.vault-calendar-sheet .vault-calendar-line label {
+	align-items: center;
+}
+.vault-calendar-sheet .vault-calendar-line label input {
+	margin: 0;
+}
+.vault-calendar-sheet .vault-calendar-actions button,
+.vault-calendar-sheet .vault-calendar-reply button {
+	flex: 1;
+}
+.vault-calendar-sheet .clickable-icon,
+.vault-calendar-sheet .vault-calendar-grip {
+	min-width: 44px;
+	height: 44px;
+	justify-content: center;
+}
+.vault-calendar-sheet .vault-calendar-editor {
+	border-radius: var(--radius-l);
+}
+.is-narrow .vault-calendar-bar h2 {
+	flex-basis: 0;
+}
+.vault-calendar-sheet .vault-calendar-row textarea {
+	padding: 10px 4px;
+}
+.vault-calendar-sheet .vault-calendar-row input[type='checkbox'] {
+	margin-top: 11px;
+}
+.vault-calendar-sheet .vault-calendar-tools {
+	margin-top: 0;
+	align-self: stretch;
+}
+.vault-calendar-sheet .vault-calendar-tools button {
+	flex: 1;
+}
+.is-phone .vault-calendar-choices {
+	flex-direction: column-reverse;
 }

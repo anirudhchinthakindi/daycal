@@ -16,9 +16,8 @@ export function setup(calendars = ['a', 'b']) {
 	setRequestUrl(async (r) => {
 		if (state.offline) throw new Error('net::ERR_INTERNET_DISCONNECTED');
 		const url = new URL(r.url);
-		if ((r.method ?? 'GET') !== 'GET') throw new Error('Phase 2 must not write');
 		if (url.pathname.endsWith('/calendarList')) return { status: 200, text: JSON.stringify({ items: state.calendars }) };
-		const answer = cal.get(url);
+		const answer = cal.handle(r);
 		await state.delay?.(url);
 		return answer;
 	});
@@ -29,5 +28,5 @@ export function setup(calendars = ['a', 'b']) {
 	};
 	const google = new GoogleCalendar(async () => 'token');
 	const open = () => new EventStore(app as never, google);
-	return { cal, state, disk, google, open, store: open() };
+	return { app, cal, state, disk, google, open, store: open() };
 }

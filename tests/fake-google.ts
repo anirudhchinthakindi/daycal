@@ -5,7 +5,6 @@ import { FakeCalendar } from './fake-calendar';
 export class FakeGoogle {
 	refreshTokens = new Set<string>();
 	access = new Set<string>();
-	events = new Map<string, unknown>();
 	cal = new FakeCalendar();
 	log: string[] = [];
 	challenge = '';
@@ -15,7 +14,6 @@ export class FakeGoogle {
 	grantScope: string | null = null;
 	rotate = false;
 	offline = false;
-	dropAfterCreate = false;
 	expiresIn = 3600;
 	refreshExpiresIn = 0;
 	private n = 0;
@@ -66,19 +64,6 @@ export class FakeGoogle {
 			const i = Number(url.searchParams.get('pageToken') ?? 0);
 			return reply(200, { items: this.calendars.slice(i, i + 2), ...(i + 2 < this.calendars.length ? { nextPageToken: String(i + 2) } : {}) });
 		}
-		if (r.method === 'GET') return this.cal.get(url);
-		const id = url.pathname.split('/events')[1]?.slice(1) ?? '';
-		if (r.method === 'POST') {
-			const ev = JSON.parse(r.body ?? '{}') as { id: string };
-			if (!/^[a-v0-9]{5,1024}$/.test(ev.id)) return reply(400, { error: { message: 'Invalid resource id value.' } });
-			if (this.events.has(ev.id)) return reply(409, { error: { message: 'The requested identifier already exists.' } });
-			this.events.set(ev.id, ev);
-			if (this.dropAfterCreate) {
-				this.dropAfterCreate = false;
-				throw new Error('connection lost');
-			}
-			return reply(200, ev);
-		}
-		return this.events.delete(id) ? reply(204) : reply(410, { error: { message: 'Resource has been deleted' } });
+		return this.cal.handle(r);
 	};
 }

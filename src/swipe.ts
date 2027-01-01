@@ -68,7 +68,7 @@ const PAUSE_MS = 120;
  * Sideways scrolling with a trackpad, or Shift and a mouse wheel. One push turns one page. macOS keeps sending
  * fading scroll events after the fingers lift, so those are ignored until they stop or a new push begins.
  */
-export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (direction: 1 | -1) => void): void {
+export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (direction: 1 | -1) => void, off: () => boolean): void {
 	let pulled = 0;
 	let turned = 0;
 	let weakest = Infinity;
@@ -76,7 +76,7 @@ export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (dire
 	area.addEventListener(
 		'wheel',
 		(e) => {
-			if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+			if (off() || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
 			e.preventDefault();
 			window.clearTimeout(pause);
 			pause = window.setTimeout(() => {
@@ -102,21 +102,44 @@ export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (dire
 	);
 }
 
-/**
- * Horizontal swipes on a pane that scrolls vertically. The pane follows the finger, then the next page
- * slides in from the side it was pulled from. CSS gives the browser vertical panning only (touch-action).
- */
-export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 | -1) => void): void {
+/** What a horizontal swipe moves. Positions are in pixels, and speed is in pixels per millisecond. */
+export interface Mover {
+	/** Called as a finger lands. Stops any movement and gives the position now. */
+	at(): number;
+	move(x: number): void;
+	end(x: number, speed: number, cancelled: boolean): void;
+}
+
+/** Pages that follow the finger. The next one slides in from the side it was pulled from. */
+export function pages(area: HTMLElement, pane: HTMLElement, go: (direction: 1 | -1) => void): Mover {
+	let base = 0;
+	return {
+		// Catches a page that is still sliding in, so it can be swiped again at once.
+		at: () => (base = new DOMMatrix(getComputedStyle(pane).transform).m41),
+		move: (x) => placeAt(pane, x),
+		end: (x, speed, cancelled) => {
+			const width = area.clientWidth;
+			const far = Math.abs(x) > width * 0.35 && speed * x >= -0.1;
+			// A flick counts by the finger, not the page: a page caught while sliding in may still be off to one side.
+			const fast = Math.abs(speed) > 0.4 && speed * (x - base) > 0;
+			if (cancelled || !(far || fast)) return settleFrom(pane, x);
+			const direction = (fast ? speed : x) < 0 ? 1 : -1;
+			go(direction);
+			settleFrom(pane, x + direction * width);
+		},
+	};
+}
+
+/** Horizontal swipes on an area that scrolls vertically. CSS gives the browser vertical panning only (touch-action). */
+export function onSwipe(area: HTMLElement, mover: () => Mover): void {
 	let id = -1;
 	let startX = 0;
 	let startY = 0;
 	let startedAt = 0;
 	let base = 0;
 	let locked = false;
+	let moving: Mover;
 	let last: Array<{ x: number; t: number }> = [];
-
-	const place = (x: number) => placeAt(pane, x);
-	const settle = (x: number) => settleFrom(pane, x);
 
 	area.addEventListener('pointerdown', (e) => {
 		if (e.pointerType !== 'touch' || !e.isPrimary) return;
@@ -126,8 +149,8 @@ export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 
 		startedAt = e.timeStamp;
 		locked = false;
 		last = [{ x: startX, t: startedAt }];
-		// Catches a page that is still sliding in, so it can be swiped again at once.
-		base = new DOMMatrix(getComputedStyle(pane).transform).m41;
+		moving = mover();
+		base = moving.at();
 	});
 	area.addEventListener('pointermove', (e) => {
 		if (e.pointerId !== id) return;
@@ -138,13 +161,14 @@ export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 
 			// A vertical move is a scroll, and a held finger is a long press.
 			if (Math.abs(dx) < Math.abs(dy) * 1.2 || e.timeStamp - startedAt > HOLD_MS) {
 				id = -1;
+				moving.end(base, 0, true);
 				return;
 			}
 			locked = true;
 			startX = e.clientX;
 		}
 		last = [...last.slice(-4), { x: e.clientX, t: e.timeStamp }];
-		place(base + e.clientX - startX);
+		moving.move(base + e.clientX - startX);
 	});
 	// Otherwise the browser may take the swipe for a fling of its own and swallow the next tap.
 	area.addEventListener('touchmove', (e) => locked && id !== -1 && e.cancelable && e.preventDefault(), { passive: false });
@@ -152,23 +176,15 @@ export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 
 	area.addEventListener('touchstart', (e) => {
 		if (e.touches.length < 2 || id === -1) return;
 		id = -1;
-		if (locked) settle(base + (last[last.length - 1]?.x ?? startX) - startX);
+		moving.end(locked ? base + (last[last.length - 1]?.x ?? startX) - startX : base, 0, true);
 	});
 	const end = (e: PointerEvent) => {
 		if (e.pointerId !== id) return;
 		id = -1;
-		if (!locked) return;
-		const x = base + e.clientX - startX;
+		if (!locked) return moving.end(base, 0, true);
 		const first = last.find((p) => e.timeStamp - p.t < 100) ?? last[last.length - 1];
 		const speed = first ? (e.clientX - first.x) / Math.max(1, e.timeStamp - first.t) : 0;
-		const width = area.clientWidth;
-		const far = Math.abs(x) > width * 0.35 && speed * x >= -0.1;
-		// A flick counts by the finger, not the page: a page caught while sliding in may still be off to one side.
-		const fast = Math.abs(speed) > 0.4 && speed * (e.clientX - startX) > 0;
-		if (e.type === 'pointercancel' || !(far || fast)) return settle(x);
-		const direction = (fast ? speed : x) < 0 ? 1 : -1;
-		go(direction);
-		settle(x + direction * width);
+		moving.end(base + e.clientX - startX, speed, e.type === 'pointercancel');
 	};
 	area.addEventListener('pointerup', end);
 	area.addEventListener('pointercancel', end);

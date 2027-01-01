@@ -1,10 +1,10 @@
 # Obsidian Calendar
 
-Obsidian Calendar shows your Google Calendar inside Obsidian on a Mac and an iPhone. Google keeps the events. The plugin talks to Google directly, so there is no server in between and no copy of your events in your vault.
+Obsidian Calendar lets you view, search and edit your Google Calendar inside Obsidian on a Mac and an iPhone. Google keeps the events. The plugin talks to Google directly, so there is no server in between and no copy of your events in your vault.
 
 I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It is a personal project, so it isn't in Obsidian's community plugin list and you build it yourself.
 
-Version 0.2.3 can view and search events. It can't edit them yet. Editing is the next phase (see [Roadmap](#roadmap)).
+Version 0.3.0 adds editing. For now it only changes calendars that you list by ID when you build it, and every other calendar is view only. I'm testing it on two spare calendars before I let it touch my real ones.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -15,8 +15,8 @@ The screenshots use invented events, and the days are overfull on purpose to tes
 On a Mac:
 
 - Day, week, month and agenda views in a full tab, with a small month calendar on the left.
-- Every calendar on your Google account in its Google color, each with a checkbox to hide it.
-- Sideways trackpad scrolling to move between days or weeks.
+- Every calendar on your Google account in its Google color, each with a checkbox to hide it. Drag the dots beside a name to reorder the list. Each device keeps its own order.
+- Sideways trackpad scrolling that slides the days along with your fingers. A week can stop on any day, so you can look at Thursday to Wednesday. The month and agenda turn a page at a time.
 - An optional second time zone column.
 
 On an iPhone:
@@ -24,21 +24,47 @@ On an iPhone:
 - Day, 3-day and agenda views. Swipe to change days.
 - Pinch up or down to change how tall the hours are.
 - Tap an event to open its details in a sheet.
+- Hold an empty time to create an event, or hold an event to drag it.
 - A link you can put on the Home Screen to open the calendar.
 
 On both:
 
 - Search as you type across titles, descriptions, locations and guests. Saved events show first, then Google adds matches from any date. Hidden calendars are searched too.
 - An event panel with the title, time, calendar, description, links, attached files, guests and reminders.
-- Checklists in descriptions, written as `- [ ] item` or `- [x] item`. They show as checkboxes but can't be ticked yet.
+- Checklists in descriptions, written as `- [ ] item` or `- [x] item`. On a calendar you can edit, click a box to tick it.
 - One Join button for Zoom, Microsoft Teams or Google Meet. It checks the link's real host name, so a lookalike address doesn't get a button.
 - Saved events when you're offline, with the time of the last update.
 
 <p>
-  <img src="docs/mac-event-light.png" alt="Event panel on a Mac" width="560">
+  <img src="docs/mac-edit-light.png" alt="Editing an event on a Mac" width="560">
   <img src="docs/phone-timeGridDay-light.png" alt="Day view at iPhone size" width="190">
-  <img src="docs/phone-event-light.png" alt="Event sheet at iPhone size" width="190">
+  <img src="docs/phone-edit-light.png" alt="Editing an event at iPhone size" width="190">
 </p>
+
+## Editing events
+
+Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a move, a message with an Undo button stays up for 8 seconds.
+
+The form has these fields:
+
+- Title, start and end, all day, and repeat
+- Calendar. You pick it when you create the event, and you can change it later from the form or the event panel.
+- Description, as plain text, a checklist, or both. Drag a checklist item to reorder it.
+- Links
+- A Google Meet link, or a pasted link from Zoom, Teams or anything else. The form shows the link, and the X beside it takes it off the event
+- Location, guests and reminders
+
+Repeating events ask whether to change this event, this and following events, or all of them.
+
+If an event has guests, the plugin asks before it saves. You choose whether Google emails them, and you can cancel. Google sends the email, and it can land in spam for someone who hasn't been in touch with you before. It helps if they add you to their contacts.
+
+If someone changed the event somewhere else while you were editing, nothing is saved until you choose a version. Both are shown side by side.
+
+Google has some rules the plugin can't get around:
+
+- One date of a repeating event can't move to another calendar. The whole series moves.
+- Birthdays, focus time and out of office events stay in the calendar they were made in.
+- Editing needs a connection. When you're offline, the buttons are off and nothing is queued for later.
 
 ## Keyboard shortcuts
 
@@ -46,11 +72,17 @@ These work on the Mac while the calendar is focused and you aren't typing.
 
 | Key | Action |
 |---|---|
+| `C` | Create an event |
+| `E` | Edit the open event |
+| `Delete` | Delete the open event, after asking |
+| `⌘Z` | Undo the last move |
 | `T` | Go to today |
-| `D`, `W`, `M` | Day, week or month view |
-| `←`, `→` | Previous or next |
+| `D`, `W`, `M`, `A` | Day, week, month or agenda |
+| `←`, `→` or `K`, `J` | Back or forward |
 | `/` | Search |
+| `⌘Enter` | Save the event form |
 | `Esc` | Close the event panel or search |
+| `?` | Show this list |
 
 ## Set it up
 
@@ -67,9 +99,11 @@ npm ci
 npm run build
 ```
 
-This makes `main.js`. Without a `local.json` file, the build can only read your calendars. That is enough for everything listed above.
+This makes `main.js`. Without a `local.json` file, the build can only read your calendars. That is enough for viewing and searching.
 
-To use the test event button in settings, create a separate Google calendar for testing. Then copy `local.example.json` to `local.json`, put that calendar's ID in `writableCalendars`, and build again. The plugin refuses to change any calendar that isn't in that list. Git ignores `local.json`, so your calendar ID stays on your computer.
+To edit events, copy `local.example.json` to `local.json`, put the IDs of the calendars you want to change in `writableCalendars`, and build again. A calendar's ID is in Google Calendar on the web, under that calendar's settings, in Integrate calendar. The plugin refuses to change any calendar that isn't in the list. Git ignores `local.json`, so your calendar IDs stay on your computer.
+
+Start with two spare calendars. When two or more are listed, the plugin's settings show a Run checks button. It creates, changes, moves and deletes its own events in the first two, compares the results with what Google saved, and cleans up. It emails no one.
 
 `noteVaults` in the same file is optional. Put your vault's name there if your events contain `obsidian://open` links to notes, and the plugin will show them as note links.
 
@@ -104,7 +138,7 @@ The code gives access to your calendars, so don't share it or screenshot it. It 
 
 ### 5. Open the calendar
 
-Use the calendar icon in the left ribbon, or run the "Open calendar" command. "Search events" is a command too.
+Use the calendar icon in the left ribbon, or run the "Open calendar" command. "Create event" and "Search events" are commands too.
 
 For a Home Screen icon on the iPhone, copy the link from the plugin's settings. In the Shortcuts app, make a shortcut with Open URLs, paste the link, and add the shortcut to your Home Screen.
 
@@ -133,8 +167,9 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 
 ## Known limits
 
-- No creating, editing, moving or deleting events yet, apart from the test event in settings.
-- Being offline is view only, and will stay that way after editing arrives.
+- Being offline is view only.
+- Editing is still limited to two spare calendars. On those, the first full run passed 12 of 16 checks. The failures started with a move between calendars, where Google drops the event's reminders. Version 0.3.2 puts them back, and that fix hasn't been run on Google yet.
+- A series split with "this and following" becomes two series in Google, so a later change to all events reaches only one of them.
 - I've used it on one Mac and one iPhone. Windows, Linux, Android and iPad are untested.
 - Google says Personal apps skip the 7-day sign-in expiry that test apps have. The first 8-day check is due on January 9, 2027, so I can't confirm it yet.
 
@@ -145,9 +180,10 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 | 0 | Check Google and Obsidian's rules, and plan | Done |
 | 1 | Sign in on the Mac and connect the iPhone | Done |
 | 2 | Views, search and the event panel | Done |
-| 3 | Create, edit, move and delete events, including repeating events and guests | In progress |
-| 4 | Link events to notes | Planned |
+| 3 | Create, edit, move and delete events, including repeating events and guests | Built, testing on spare calendars |
+| 4 | Link events to notes, then review the whole design | Planned |
 | 5 | Install in my main vault and use it for a week | Planned |
+| 6 | Submit it to Obsidian's community plugin directory | Planned |
 
 Booking pages, creating Zoom or Teams meetings, offline editing and other calendar services aren't planned.
 
@@ -158,13 +194,15 @@ npm run build   # type-check, then bundle main.js
 npm test        # bundle main.js, then run the tests against a fake Google server
 ```
 
-The tests never contact Google. There are 49, and they cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions.
+The tests never contact Google. There are 83. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
 
 `tests/e2e` runs the real Obsidian app on Linux with a fake Google behind it. It needs `xvfb-run`, Playwright and a copy of Obsidian. The Playwright path is set at the top of `tests/e2e/app.mjs`, and `OBSIDIAN` points to the app.
 
 ```sh
 OBSIDIAN=/path/to/obsidian node tests/e2e/behavior.mjs         # Mac size
 OBSIDIAN=/path/to/obsidian node tests/e2e/behavior.mjs phone   # iPhone size
+OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs             # editing, Mac size
+OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs phone       # editing, iPhone size
 ```
 
 Phone mode only imitates an iPhone. Touch behavior still has to be checked on a real one.
@@ -175,8 +213,13 @@ Phone mode only imitates an iPhone. Touch behavior still has to be checked on a 
 | `src/auth.ts`, `src/crypto.ts` | Google sign-in and the iPhone code |
 | `src/google.ts` | Google Calendar requests and the write guard |
 | `src/store.ts` | Saves events on the device and refreshes them |
+| `src/edit.ts`, `src/repeat.ts` | Saving, moving, deleting, undo, clashes and repeat rules |
+| `src/form.ts`, `src/checklist.ts` | The event form and the checklist editor |
+| `src/dialogs.ts` | Questions about repeats, guests and clashes |
+| `src/livecheck.ts` | The checks that run on two real calendars |
 | `src/model.ts` | Dates, descriptions, links and meeting detection |
-| `src/view.ts`, `src/swipe.ts` | Calendar screens and touch gestures |
+| `src/view.ts` | Calendar screens |
+| `src/slide.ts`, `src/swipe.ts` | Sliding the days, page turns and touch gestures |
 | `src/panel.ts` | The event panel |
 | `src/search.ts`, `src/searchpane.ts` | Search |
 | `src/local.ts` | Reads the values from `local.json` at build time |

@@ -20,25 +20,47 @@ export interface CalEvent {
 	reply?: string;
 	guests?: Guest[];
 	meeting?: { url: string; name: string };
+	/** A Google Meet link that Google hasn't finished, or couldn't make. */
+	meet?: 'pending' | 'failed';
 	files?: Array<{ title: string; url: string }>;
 	reminders?: number[];
+	etag?: string;
+	/** Why the event itself can't be changed, apart from its calendar being view only. */
+	fixed?: string;
+}
+
+export interface GoogleTime {
+	date?: string | null;
+	dateTime?: string | null;
+	timeZone?: string | null;
 }
 
 export interface GoogleEvent {
 	id: string;
+	etag?: string;
 	status?: string;
+	eventType?: string;
+	locked?: boolean;
+	guestsCanModify?: boolean;
+	organizer?: { self?: boolean; email?: string };
+	originalStartTime?: { date?: string; dateTime?: string };
+	iCalUID?: string;
 	summary?: string;
 	description?: string;
 	location?: string;
 	colorId?: string;
-	start?: { date?: string; dateTime?: string };
-	end?: { date?: string; dateTime?: string };
+	transparency?: string;
+	visibility?: string;
+	start?: GoogleTime;
+	end?: GoogleTime;
 	recurringEventId?: string;
 	recurrence?: string[];
 	hangoutLink?: string;
+	attendeesOmitted?: boolean;
 	attendees?: Array<{ email?: string; displayName?: string; responseStatus?: string; self?: boolean; resource?: boolean }>;
 	conferenceData?: {
 		conferenceSolution?: { name?: string };
+		createRequest?: { status?: { statusCode?: string } };
 		entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
 	};
 	attachments?: Array<{ title?: string; fileUrl?: string }>;
@@ -47,9 +69,9 @@ export interface GoogleEvent {
 
 /** The parts of an event the plugin reads, so Google sends nothing more. */
 export const EVENT_FIELDS =
-	'id,status,summary,description,location,colorId,start,end,recurringEventId,recurrence,hangoutLink,' +
+	'id,etag,status,eventType,locked,guestsCanModify,organizer(self),originalStartTime,iCalUID,summary,description,location,colorId,transparency,visibility,start,end,recurringEventId,recurrence,hangoutLink,' +
 	'attendees(email,displayName,responseStatus,self,resource),' +
-	'conferenceData(conferenceSolution/name,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders';
+	'conferenceData(conferenceSolution/name,createRequest/status/statusCode,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders';
 
 /** Google's own event colors, by colorId, as its apps show them. */
 const EVENT_COLORS = ['', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#039be5', '#616161', '#3f51b5', '#0b8043', '#d50000'];
@@ -75,6 +97,7 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 		? defaultReminders
 		: (e.reminders?.overrides ?? []).flatMap((r) => (r.method === 'popup' && r.minutes !== undefined ? [r.minutes] : []));
 	const meeting = findMeeting(video, e.conferenceData?.conferenceSolution?.name, e.location, e.description);
+	const made = e.conferenceData?.createRequest?.status?.statusCode;
 	// Empty parts are left out to keep the saved copy small.
 	return {
 		id: e.id,
@@ -93,12 +116,21 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 					guests: people.map((p) => ({ name: p.displayName || p.email || 'Guest', status: p.responseStatus ?? 'needsAction' })),
 				}
 			: {}),
-		...(meeting ? { meeting } : {}),
+		...(meeting ? { meeting } : made === 'pending' ? { meet: 'pending' as const } : made === 'failure' ? { meet: 'failed' as const } : {}),
 		...(e.attachments?.length
 			? { files: e.attachments.flatMap((a) => (a.fileUrl && webUrl(a.fileUrl) ? [{ title: a.title || 'File', url: a.fileUrl }] : [])) }
 			: {}),
 		...(reminders.length ? { reminders } : {}),
+		...(e.etag ? { etag: e.etag } : {}),
+		...(whyFixed(e) ? { fixed: whyFixed(e) } : {}),
 	};
+}
+
+function whyFixed(e: GoogleEvent): string {
+	if (e.eventType && e.eventType !== 'default') return 'Google made this kind of event, so it can only be changed in Google Calendar.';
+	if (e.locked) return 'This event is locked.';
+	if (e.organizer && !e.organizer.self && !e.guestsCanModify) return 'Only the organizer can change this event.';
+	return '';
 }
 
 // ---- Dates ----
@@ -128,9 +160,20 @@ export function overlaps(e: CalEvent, from: Date, to: Date): boolean {
 	return start < to && (toDate(e.end) > from || start >= from);
 }
 
-const time = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const formats = new Map<string, Intl.DateTimeFormat>();
+/** Same as `toLocaleString`, which makes a formatter on every call. That is too slow for a hundred events per redraw. */
+export function format(d: Date, options: Intl.DateTimeFormatOptions): string {
+	const key = JSON.stringify(options);
+	let f = formats.get(key);
+	if (!f) formats.set(key, (f = new Intl.DateTimeFormat([], options)));
+	return f.format(d);
+}
+/** Call when the device's time zone has changed. */
+export const forgetFormats = () => formats.clear();
+
+const time = (d: Date) => format(d, { hour: 'numeric', minute: '2-digit' });
 const day = (d: Date, now: Date) =>
-	d.toLocaleDateString([], {
+	format(d, {
 		weekday: 'short', month: 'short', day: 'numeric',
 		...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
 	});
@@ -188,7 +231,7 @@ function meetingName(url: URL): string | null {
 	return null;
 }
 
-function findMeeting(video?: string, solution?: string, location?: string, description?: string): CalEvent['meeting'] | null {
+export function findMeeting(video?: string, solution?: string, location?: string, description?: string): CalEvent['meeting'] | null {
 	const given = video ? webUrl(video) : null;
 	if (given) return { url: given.href, name: meetingName(given) ?? solution ?? 'Meeting' };
 	for (const text of [location, description]) {
@@ -220,6 +263,8 @@ export interface Piece {
 export interface Line {
 	kind: 'text' | 'bullet' | 'todo' | 'done';
 	pieces: Piece[];
+	/** Where a checkbox's mark is in the saved description, so ticking it changes that one character. */
+	mark?: number;
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -239,22 +284,34 @@ export function parseDescription(source: string): Line[] {
 	const lines: Line[] = [];
 	let pieces: Piece[] = [];
 	let bullet = false;
+	let mark: number | undefined;
+	let at = 0;
 	const on = { b: 0, i: 0, u: 0 };
 	const hrefs: string[] = [];
 	const endLine = (keepEmpty: boolean) => {
-		if (pieces.some((p) => p.text.trim())) lines.push(finishLine(pieces, bullet));
+		if (pieces.some((p) => p.text.trim())) lines.push(finishLine(pieces, bullet, mark));
 		else if (keepEmpty) lines.push({ kind: 'text', pieces: [] });
 		pieces = [];
 		bullet = false;
+		mark = undefined;
 	};
 	const addText = (raw: string) => {
 		const style = {
 			...(on.b > 0 ? { bold: true } : {}), ...(on.i > 0 ? { italic: true } : {}), ...(on.u > 0 ? { underline: true } : {}),
 		};
 		// Google keeps typed line breaks beside HTML, so a newline is a break in both forms.
-		(html || /&[#a-z\d]+;/i.test(raw) ? decode(raw) : raw).split(/\r?\n/).forEach((text, i) => {
+		const coded = html || /&[#a-z\d]+;/i.test(raw);
+		let from = at;
+		raw.split('\n').forEach((part, i) => {
 			if (i) endLine(true);
+			const start = from;
+			from += part.length + 1;
+			const text = (coded ? decode(part) : part).replace(/\r$/, '');
 			if (!text) return;
+			if (!pieces.length) {
+				const box = /^(?:\s|&nbsp;|&#160;)*[-*](?:\s|&nbsp;|&#160;)+\[(?=(?:[ xX]|&nbsp;|&#160;)\])/.exec(part);
+				if (box) mark = start + box[0].length;
+			}
 			const href = hrefs[hrefs.length - 1];
 			if (href) pieces.push({ text, ...style, href });
 			else pieces.push(...linkify(text).map((p) => ({ ...p, ...style })));
@@ -262,7 +319,10 @@ export function parseDescription(source: string): Line[] {
 	};
 	if (!html) addText(source);
 	else
-		for (const token of source.replace(/<(script|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, '').match(/<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^<>]*>|<|[^<]+/gi) ?? []) {
+		for (const m of source.matchAll(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)|<!--[\s\S]*?(?:-->|$)|<\/?[a-z][^<>]*>|<|[^<]+/gi)) {
+			const token = m[0];
+			at = m.index;
+			if (m[1]) continue;
 			const tag = /^<(\/?)([a-z][a-z\d]*)/i.exec(token);
 			if (token.startsWith('<!--')) continue;
 			if (!tag) {
@@ -309,12 +369,12 @@ function linkify(text: string): Piece[] {
 }
 
 /** Recognizes `- [ ] item` and `- [x] item`, the form checklists are saved in. */
-function finishLine(pieces: Piece[], bullet: boolean): Line {
+function finishLine(pieces: Piece[], bullet: boolean, mark: number | undefined): Line {
 	const first = pieces[0] as Piece;
-	const box = /^\s*[-*]\s\[([ xX])\]\s?/.exec(first.text);
+	const box = /^\s*[-*]\s+\[([\sxX])\]\s?/.exec(first.text);
 	if (!box) return { kind: bullet ? 'bullet' : 'text', pieces };
 	const rest = { ...first, text: first.text.slice(box[0].length) };
-	return { kind: box[1] === ' ' ? 'todo' : 'done', pieces: rest.text ? [rest, ...pieces.slice(1)] : pieces.slice(1) };
+	return { kind: /x/i.test(box[1] as string) ? 'done' : 'todo', ...(mark === undefined ? {} : { mark }), pieces: rest.text ? [rest, ...pieces.slice(1)] : pieces.slice(1) };
 }
 
 export const plainText = (description: string) =>
@@ -331,4 +391,45 @@ export function findLinks(description: string): Array<{ url: string; name: strin
 		});
 	}
 	return Array.from(found, ([url, name]) => ({ url, name }));
+}
+
+// ---- Changing descriptions ----
+
+/** Ticks or clears the checkbox at a mark, leaving every other character alone. */
+export const setTick = (source: string, mark: number, done: boolean) =>
+	source.slice(0, mark) + (done ? 'x' : ' ') + source.slice(source.indexOf(']', mark));
+
+/** True when turning the description into plain text would lose something. */
+export const hasFormatting = (source: string) =>
+	parseDescription(source).some((l) => l.kind === 'bullet' || l.pieces.some((p) => p.bold || p.italic || p.underline || (p.href && p.text !== p.href && !sameLink(p.text, p.href))));
+
+const sameLink = (text: string, href: string) => webUrl(text)?.href === href || text === href;
+
+/** The description as the plain text the editor shows. Named links become `Name: address`. */
+export const toPlain = (source: string) =>
+	parseDescription(source)
+		.map((l) => {
+			const text = l.pieces.map((p) => (p.href && !sameLink(p.text, p.href) ? `${p.text}: ${p.href}` : p.text)).join('');
+			return { text: '', bullet: '- ', todo: '- [ ] ', done: '- [x] ' }[l.kind] + text;
+		})
+		.join('\n');
+
+/** Plain text ready to save. Anything Google could read as HTML is escaped first. */
+export const fromPlain = (text: string) =>
+	/<\/?[a-z][^<>]*>|&(?:#\d+|#x[\da-f]+|[a-z]+);/i.test(text) ? text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : text;
+
+/** Where the `Links` block at the end of a description starts, or -1. */
+export function linksBlock(lines: Line[]): number {
+	const plain = lines.map((l) => l.pieces.map((p) => p.text).join('').trim());
+	const at = plain.lastIndexOf('Links');
+	return plain.slice(at + 1).every((l) => !l || /https?:\/\//.test(l)) ? at : -1;
+}
+
+/** Adds `Name: address` to a `Links` block at the end, leaving the rest as it is. */
+export function addLink(source: string, name: string, url: string): string {
+	const line = name.trim() ? `${name.trim().replace(/[\r\n<>&]/g, ' ')}: ${url}` : url;
+	const br = /<\/?[a-z][^<>]*>/i.test(source) ? '<br>' : '\n';
+	const open = linksBlock(parseDescription(source)) >= 0;
+	const safe = br === '<br>' ? line.replace(/&/g, '&amp;') : line;
+	return open ? `${source}${br}${safe}` : `${source}${source ? br + br : ''}Links${br}${safe}`;
 }
