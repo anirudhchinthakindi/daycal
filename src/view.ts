@@ -8,9 +8,11 @@ import type VaultCalendar from './main';
 import { addDays, type CalEvent, dayKey, formatWhen, toDate } from './model';
 import { renderEvent } from './panel';
 import { SearchPane } from './searchpane';
-import { onSwipe } from './swipe';
+import { onSidewaysScroll, onSwipe } from './swipe';
 
 export const VIEW_TYPE = 'vault-calendar';
+/** Obsidian's own daily note button already uses the plain calendar. */
+export const ICON = 'calendar-clock';
 const SAVED_VIEW = 'vault-calendar:view';
 const PHONE_WIDTH = 600;
 const REFRESH_MS = 60_000;
@@ -21,7 +23,7 @@ const PHONE_VIEWS = [['timeGridDay', 'Day'], ['threeDay', '3-day'], ['agenda', '
 const zoneNow = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export class CalendarView extends ItemView {
-	icon = 'calendar';
+	icon = ICON;
 	private calendar: Calendar | null = null;
 	private phone = false;
 	private zone = '';
@@ -161,10 +163,12 @@ export class CalendarView extends ItemView {
 		this.calendar.render();
 		// The grid also changes width when the side panel opens.
 		this.watcher?.observe(pane);
+		const turn = (d: 1 | -1) => (d > 0 ? this.calendar?.next() : this.calendar?.prev());
+		onSidewaysScroll(pane, grid, turn);
 		if (this.phone) {
 			// Obsidian leaves swipes alone inside elements marked this way, so its sidebars stay shut.
 			pane.dataset.ignoreSwipe = strip.dataset.ignoreSwipe = 'true';
-			onSwipe(pane, grid, (d) => (d > 0 ? this.calendar?.next() : this.calendar?.prev()));
+			onSwipe(pane, grid, turn);
 			onSwipe(strip, strip, (d) => this.calendar && this.calendar.gotoDate(addDays(this.calendar.getDate(), 7 * d)));
 		}
 		this.update();

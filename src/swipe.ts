@@ -2,6 +2,61 @@ const LOCK_PX = 10;
 const HOLD_MS = 350;
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
+function placeAt(pane: HTMLElement, x: number): void {
+	pane.style.transition = 'none';
+	pane.style.transform = x ? `translateX(${x}px)` : '';
+}
+
+function settleFrom(pane: HTMLElement, x: number): void {
+	placeAt(pane, x);
+	if (!x) return;
+	if (matchMedia('(prefers-reduced-motion: reduce)').matches) return placeAt(pane, 0);
+	void pane.offsetWidth;
+	pane.style.transition = `transform 260ms ${EASE}`;
+	pane.style.transform = 'translateX(0)';
+}
+
+const TURN_PX = 70;
+const PAUSE_MS = 120;
+
+/**
+ * Sideways scrolling with a trackpad, or Shift and a mouse wheel. One push turns one page. macOS keeps sending
+ * fading scroll events after the fingers lift, so those are ignored until they stop or a new push begins.
+ */
+export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (direction: 1 | -1) => void): void {
+	let pulled = 0;
+	let turned = 0;
+	let weakest = Infinity;
+	let pause = 0;
+	area.addEventListener(
+		'wheel',
+		(e) => {
+			if (e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+			e.preventDefault();
+			window.clearTimeout(pause);
+			pause = window.setTimeout(() => {
+				if (!turned && pulled) settleFrom(pane, -pulled);
+				pulled = turned = 0;
+			}, PAUSE_MS);
+			const dx = e.deltaMode ? e.deltaX * 40 : e.deltaX;
+			if (turned) {
+				weakest = Math.min(weakest, Math.abs(dx));
+				if (Math.sign(dx) === turned && Math.abs(dx) < weakest * 2 + 12) return;
+				turned = 0;
+			}
+			pulled += dx;
+			if (Math.abs(pulled) < TURN_PX) return placeAt(pane, -pulled);
+			const direction = pulled > 0 ? 1 : -1;
+			turned = direction;
+			weakest = Math.abs(dx);
+			pulled = 0;
+			go(direction);
+			settleFrom(pane, direction * TURN_PX * 2);
+		},
+		{ passive: false },
+	);
+}
+
 /**
  * Horizontal swipes on a pane that scrolls vertically. The pane follows the finger, then the next page
  * slides in from the side it was pulled from. CSS gives the browser vertical panning only (touch-action).
@@ -15,18 +70,8 @@ export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 
 	let locked = false;
 	let last: Array<{ x: number; t: number }> = [];
 
-	const place = (x: number) => {
-		pane.style.transition = 'none';
-		pane.style.transform = x ? `translateX(${x}px)` : '';
-	};
-	const settle = (from: number) => {
-		place(from);
-		if (!from) return;
-		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return place(0);
-		void pane.offsetWidth;
-		pane.style.transition = `transform 260ms ${EASE}`;
-		pane.style.transform = 'translateX(0)';
-	};
+	const place = (x: number) => placeAt(pane, x);
+	const settle = (x: number) => settleFrom(pane, x);
 
 	area.addEventListener('pointerdown', (e) => {
 		if (e.pointerType !== 'touch' || !e.isPrimary) return;

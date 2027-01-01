@@ -3,7 +3,7 @@ import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
 import { type CalendarEntry, GoogleCalendar, newEventId, WRITABLE_CALENDARS } from './google';
 import { EventStore } from './store';
-import { CalendarView, VIEW_TYPE } from './view';
+import { CalendarView, ICON, VIEW_TYPE } from './view';
 
 interface Settings {
 	/** 0 is Sunday. */
@@ -29,9 +29,9 @@ export default class VaultCalendar extends Plugin {
 		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
 		if (isZone(saved?.secondZone)) this.settings.secondZone = saved?.secondZone as string;
 		this.registerView(VIEW_TYPE, (leaf) => new CalendarView(leaf, this));
-		this.addRibbonIcon('calendar', 'Open calendar', () => void this.openCalendar());
-		this.addCommand({ id: 'open', name: 'Open calendar', callback: () => void this.openCalendar() });
-		this.addCommand({ id: 'search', name: 'Search events', callback: async () => (await this.openCalendar())?.openSearch() });
+		this.addRibbonIcon(ICON, 'Open calendar', () => void this.openCalendar());
+		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
+		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
 		this.addSettingTab(new SignInTab(this));
 		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
@@ -81,7 +81,7 @@ function message(e: unknown): string {
 }
 
 class SignInTab extends PluginSettingTab {
-	icon = 'calendar';
+	icon = ICON;
 	private clientId = '';
 	private clientSecret = '';
 	private pasted = '';

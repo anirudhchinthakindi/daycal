@@ -1,7 +1,7 @@
 {
   "id": "vault-calendar",
   "name": "Obsidian Calendar",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "minAppVersion": "1.11.4",
   "description": "Google Calendar inside Obsidian, for Mac and iPhone. Phase 2: view and search only.",
   "author": "ani",
