@@ -2,7 +2,7 @@
 
 DayCal lets you view, search and edit your Google Calendar inside Obsidian on a Mac and an iPhone. It can show your iCloud calendars next to it. Google and iCloud keep the events, and the plugin talks to each of them directly, with no server in between.
 
-I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It isn't in Obsidian's community plugin list yet, so for now you build it yourself.
+I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It isn't in Obsidian's community plugin list yet, so for now you copy in the files from the [latest release](https://github.com/anirudhchinthakindi/daycal/releases/latest).
 
 What it needs, and what it connects to:
 
@@ -149,11 +149,15 @@ These work on the Mac while the calendar is focused and you aren't typing.
 
 ## Set it up
 
-You need a Mac, Node.js, a Google account, and Obsidian 1.11.4 or later on each device. The iPhone part assumes your vault already syncs to the phone, for example through iCloud.
+You need a Mac, a Google account, and Obsidian 1.11.4 or later on each device. The iPhone part assumes your vault already syncs to the phone, for example through iCloud.
 
 Try it in a spare vault first.
 
-### 1. Build the plugin
+### 1. Get the files
+
+Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/anirudhchinthakindi/daycal/releases/latest). They can change every calendar that Google lets you edit.
+
+To build them yourself, you need Node.js:
 
 ```sh
 git clone https://github.com/anirudhchinthakindi/daycal.git
@@ -162,7 +166,7 @@ npm ci
 npm run build
 ```
 
-This makes `main.js`. It can change every calendar that Google lets you edit.
+This makes `main.js`. The other two files are already in the folder.
 
 To try it without risk, make a test copy first. Copy `local.example.json` to `local.json`, put the IDs of one or two spare calendars in `writableCalendars`, and build again. A calendar's ID is in Google Calendar on the web, under that calendar's settings, in Integrate calendar. A test copy refuses to change any calendar that isn't in the list, iCloud ones included. Git ignores `local.json`, so your calendar IDs stay on your computer.
 
@@ -232,7 +236,7 @@ Disconnect signs out one device, from iCloud too. To sign out all of them, remov
 
 ## Update, reconnect or remove
 
-To update, pull the new code, run `npm ci` and `npm run build`, copy the three files again, and restart Obsidian.
+To update, download the three files from the [latest release](https://github.com/anirudhchinthakindi/daycal/releases/latest), replace the old ones, and restart Obsidian. If you build it yourself, pull the new code and run `npm ci` and `npm run build` first.
 
 If the sign-in stops working, check that no changes are waiting to be sent, because Disconnect drops them after asking. Then click Disconnect and sign in again on the Mac. Show a new code to reconnect the phone.
 
@@ -255,8 +259,8 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 | 2 | Views, search and the event panel | Done |
 | 3 | Create, edit, move and delete events, including repeating events and guests | Done on spare calendars |
 | 4 | Link events to notes, then review the whole design | Done |
-| 5 | Offline editing, tasks, reminders, iCloud and the rest of version 0.5.0. Then install it in my main vault and use it for a week | Built, not installed yet |
-| 6 | Submit it to Obsidian's community plugin directory | Planned |
+| 5 | Offline editing, tasks, reminders, iCloud and the rest of version 0.5.0. Then install it in my main vault and use it for a week | Installed, trial not started |
+| 6 | Submit it to Obsidian's community plugin directory | Started |
 
 ## Development
 
