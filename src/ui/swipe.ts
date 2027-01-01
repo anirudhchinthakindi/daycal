@@ -15,6 +15,9 @@ function settleFrom(pane: HTMLElement, x: number, to = 0): void {
 	pane.setCssProps({ transform: `translateX(${to}px)` });
 }
 
+/** Ends the press that FullCalendar is timing, so the finger doesn't also pick up an event or make a new one. */
+const endPress = (touch: Touch) => touch.target.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true, touches: [], targetTouches: [], changedTouches: [touch] }));
+
 /**
  * Two fingers moving apart or together vertically. Reports how much taller the content should be than when
  * the fingers landed, and the height on screen they are centered on.
@@ -29,9 +32,7 @@ export function onPinch(area: HTMLElement, start: () => void, change: (scale: nu
 		(e) => {
 			if (e.touches.length !== 2) return;
 			e.preventDefault();
-			// Ends the long press that FullCalendar began timing with the first finger.
-			const first = e.touches[0] as Touch;
-			first.target.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true, touches: [], targetTouches: [], changedTouches: [first] }));
+			endPress(e.touches[0] as Touch);
 			from = spread(e.touches);
 			active = true;
 			start();
@@ -137,6 +138,7 @@ export function onSwipe(area: HTMLElement, mover: () => Mover): void {
 	let startedAt = 0;
 	let base = 0;
 	let locked = false;
+	let finger: Touch | undefined;
 	let moving: Mover;
 	let last: Array<{ x: number; t: number }> = [];
 
@@ -164,6 +166,7 @@ export function onSwipe(area: HTMLElement, mover: () => Mover): void {
 				return;
 			}
 			locked = true;
+			if (finger) endPress(finger);
 			startX = e.clientX;
 		}
 		last = [...last.slice(-4), { x: e.clientX, t: e.timeStamp }];
@@ -173,6 +176,7 @@ export function onSwipe(area: HTMLElement, mover: () => Mover): void {
 	area.addEventListener('touchmove', (e) => locked && id !== -1 && e.cancelable && e.preventDefault(), { passive: false });
 	// A second finger means a pinch, so the page goes back.
 	area.addEventListener('touchstart', (e) => {
+		finger = e.touches[0];
 		if (e.touches.length < 2 || id === -1) return;
 		id = -1;
 		moving.end(locked ? base + (last[last.length - 1]?.x ?? startX) - startX : base, 0, true);

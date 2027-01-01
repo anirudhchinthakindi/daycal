@@ -33,13 +33,17 @@ await a.open();
 await a.signIn();
 await page.locator('.fc-event').first().waitFor();
 await sleep(600);
+// The same place at any hour of the day.
+const toTen = async () => { await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.calendar.scrollToTime('10:00')); await sleep(200); };
+await toTen();
 
 if (phone) {
+  await check('a slow swipe on an empty time makes no event', async () => { await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.calendar.scrollToTime('00:00')); await sleep(200); const x = await state(); await touch(line(300, 450, 180, 452, 16), { step: 50 }); await sleep(700); if (await page.locator('.daycal-sheet').count() || days(x, await state())) throw new Error('opened'); await toTen(); });
   await check('swiping left goes to the next day', async () => { const x = await state(); await touch(line(330, 450, 60, 455)); await sleep(700); const y = await state(); if (days(x, y) !== 1 || y.moved > 1) throw new Error(JSON.stringify([x, y])); });
   await check('swiping right goes back, and no Obsidian sidebar opens', async () => { const x = await state(); await touch(line(20, 450, 330, 455)); await sleep(400); const y = await state(); if (days(x, y) !== -1 || y.left) throw new Error(JSON.stringify([x, y])); });
   await check('a short slow swipe springs back', async () => { const x = await state(); await touch(line(250, 450, 190, 450, 12), { step: 40 }); await sleep(400); const y = await state(); if (days(x, y)) throw new Error(JSON.stringify(y)); });
   await check('two quick swipes move two days', async () => { const x = await state(); await touch(line(330, 450, 120, 450, 5)); await touch(line(330, 450, 120, 450, 5)); await sleep(400); const y = await state(); if (days(x, y) !== 2) throw new Error(String(days(x, y))); });
-  await check('scrolling up and down keeps the day', async () => { const x = await state(); await touch(line(200, 350, 215, 650, 15)); await sleep(500); const y = await state(); if (days(x, y) || x.scroll === y.scroll) throw new Error(JSON.stringify([x, y])); });
+  await check('scrolling up and down keeps the day', async () => { await toTen(); const x = await state(); await touch(line(200, 350, 215, 650, 15)); await sleep(500); const y = await state(); if (days(x, y) || x.scroll === y.scroll) throw new Error(JSON.stringify([x, y])); });
   await check('swiping the week strip moves a week', async () => { const x = await state(); await touch(line(330, 200, 60, 200)); await sleep(400); if (days(x, await state()) !== 7) throw new Error('x'); });
   await check('a tap on Today after a swipe is not lost', async () => { await tap(page.getByRole('button', { name: 'Today', exact: true })); await sleep(200); if (!(await page.locator('.daycal-strip .is-today').count())) throw new Error('lost'); });
   await check('pinching changes the hour height around the fingers, and nothing else', async () => {
@@ -109,7 +113,7 @@ if (phone) {
   });
   await check('one push moves one day in the day view, and a nudge or vertical scroll keeps the day', async () => {
     const box = await page.locator('.daycal-pane').boundingBox();
-    await page.locator('[data-view=timeGridDay]').click(); await page.mouse.move(box.x + 300, box.y + 300); await sleep(300);
+    await page.locator('[data-view=timeGridDay]').click(); await page.mouse.move(box.x + 300, box.y + 300); await toTen(); await sleep(300);
     const [x] = await offset(); await push(1); await sleep(800); const [y] = await offset(); await push(-1); await sleep(800); const [z] = await offset();
     const [, , s0] = await offset(); await page.mouse.wheel(20, 0); await sleep(700); await page.mouse.wheel(10, -200); await sleep(300); const [w, , s1] = await offset();
     await page.locator('[data-view=timeGridWeek]').click(); await page.keyboard.press('t'); await sleep(800);
@@ -190,7 +194,8 @@ await check('scrolling stays smooth', async () => p(async () => {
 await check('no write was sent to Google, and no token or event is in the vault', async () => {
   const writes = await p(() => window.net.log.filter((l) => !l.startsWith('GET') && !l.includes('oauth2')));
   const files = (d) => readdirSync(d).flatMap((f) => (statSync(`${d}/${f}`).isDirectory() ? files(`${d}/${f}`) : [`${d}/${f}`]));
-  const leaks = files(a.vault).filter((f) => !f.endsWith('main.js') && /refreshToken|Chemistry|"clientSecret"/.test(readFileSync(f, 'utf8')));
+  // Another plugin beside this one keeps its own files.
+  const leaks = files(a.vault).filter((f) => !f.endsWith('main.js') && (!f.includes('/plugins/') || f.includes('/plugins/daycal/')) && /refreshToken|Chemistry|"clientSecret"/.test(readFileSync(f, 'utf8')));
   if (writes.length || leaks.length) throw new Error(JSON.stringify([writes, leaks]));
 });
 await check('turning the plugin off removes the view and its timers', async () => { await p(() => window.app.plugins.disablePlugin('daycal')); const n = await p(() => { const k = window.net.log.length; window.dispatchEvent(new Event('focus')); return new Promise((r) => setTimeout(() => r(window.net.log.length - k), 500)); }); if (n || await page.locator('.daycal').count()) throw new Error(String(n)); });

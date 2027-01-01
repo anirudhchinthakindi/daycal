@@ -135,7 +135,7 @@ await check('deleting an event keeps its note, and the note says the event is go
   await p(async () => void (await window.app.vault.create('Gone.md', '---\nevent: events/gone\n---\nKeep me\n'))); await scrollTo('08:00'); await openEvent('Short lived'); await button('Delete').click(); await answer('Delete'); await settle();
   is(await read('Gone.md'), '---\nevent: events/gone\n---\nKeep me\n'); is(await read('Moved.md'), before);
   await p(async () => { const { workspace, vault } = window.app; await workspace.getLeaf('tab').openFile(vault.getAbstractFileByPath('Gone.md')); }); await sleep(600);
-  await page.locator('.workspace-leaf.mod-active .daycal-note-link button').filter({ visible: true }).first().click(); await page.locator('.notice', { hasText: 'isn\'t in Google Calendar anymore' }).waitFor({ state: 'attached' });
+  await page.locator('.workspace-leaf.mod-active .daycal-note-link button').filter({ visible: true }).first().click(); await page.locator('.notice', { hasText: 'isn\'t in your calendar anymore' }).waitFor({ state: 'attached' });
   // On the phone a message covers the sheet's close button for a few seconds.
   await p(() => document.querySelectorAll('.notice').forEach((n) => n.remove())); await reset();
 });
