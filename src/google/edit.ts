@@ -1,7 +1,8 @@
-import { type Body, type GoogleCalendar, GoogleError, newEventId, type Send, timeOf, UnsureError } from './google';
+import { type Body, GoogleError, newEventId, type Send, type Service, timeOf, UnsureError } from './google';
+import { isICloud } from '../icloud/icloud';
 import { type EventLink, joinId, plannedAt, splitId } from '../data/link';
-import { type CalEvent, DONE, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
-import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from '../data/repeat';
+import { addLink, type CalEvent, DONE, findLinks, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
+import { canSplit, dayShift, endBefore, fitUntil, instant, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from '../data/repeat';
 import type { Alter, EventStore } from '../data/store';
 
 export type Scope = 'this' | 'following' | 'all';
@@ -56,6 +57,13 @@ interface Split {
 	newId: string;
 	recurrence: string[];
 }
+/** An event being moved by copying it and deleting the first one. */
+interface Copying {
+	from: string;
+	id: string;
+	to: string;
+	newId: string;
+}
 
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const isGone = (e: unknown) => e instanceof GoogleError && (e.status === 404 || e.status === 410);
@@ -63,7 +71,7 @@ const otherGuests = (e: GoogleEvent) => (e.attendees ?? []).some((a) => !a.self 
 const nullless = (b: Body): Body => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null).map(([k, v]) => [k, v && typeof v === 'object' && !Array.isArray(v) ? nullless(v as Body) : v]));
 
 /** Fields that make up the same event in a new series. */
-const KEPT = ['summary', 'description', 'location', 'colorId', 'attendees', 'reminders', 'transparency', 'visibility', 'guestsCanInviteOthers', 'guestsCanModify', 'guestsCanSeeOtherGuests', 'extendedProperties', 'attachments', 'conferenceData', 'source', 'anyoneCanAddSelf'];
+const KEPT = ['summary', 'description', 'location', 'colorId', 'attendees', 'reminders', 'transparency', 'visibility', 'guestsCanInviteOthers', 'guestsCanModify', 'guestsCanSeeOtherGuests', 'extendedProperties', 'attachments', 'conferenceData', 'source', 'anyoneCanAddSelf', 'url', 'copyOf'];
 
 const times = (w: When, zone: string): Body => ({
 	start: w.allDay ? { date: w.start, dateTime: null, timeZone: null } : { date: null, dateTime: new Date(w.start).toISOString(), timeZone: zone },
@@ -97,19 +105,10 @@ const newBody = (id: string, change: Change) => {
 /** A new event as it looks before Google has it. */
 export const draftOf = (calendarId: string, id: string, change: Change) => fromGoogle(calendarId, newBody(id, change)) as CalEvent;
 
-/** A clock time on a date in a zone, as an instant. */
-export function instant(wall: string, zone: string): Date {
-	const guess = new Date(`${wall}Z`);
-	const off = (d: Date) => +new Date(`${wallTime(d, zone)}Z`) - +d;
-	// Twice, because the first guess can land on the other side of a clock change.
-	const first = new Date(+guess - off(guess));
-	return new Date(+guess - off(first));
-}
-
 /** Makes changes in Google: asks what has to be asked first, shows the result at once, and puts things back on failure. */
 export class Editor {
 	constructor(
-		private google: GoogleCalendar,
+		private google: Service,
 		private store: EventStore,
 		private journal: { load: () => unknown; save: (v: unknown) => void },
 		/** Fetches again after a change. */
@@ -157,7 +156,7 @@ export class Editor {
 			scope = await this.answer(ask.scope('change', change.recurrence ? ['following', 'all'] : change.reply ? ['this', 'all'] : ['this', 'following', 'all']));
 			if (scope === 'following' && isFirst(series, now)) scope = 'all';
 		}
-		if (moves && (series ?? now).recurrence && !(await ask.warn('Google can only move the whole series. Every date of this event will move to the other calendar.', 'Move every date'))) throw new Cancelled();
+		if (moves && (series ?? now).recurrence && !(await ask.warn('Only the whole series can move. Every date of this event will move to the other calendar.', 'Move every date'))) throw new Cancelled();
 		const invites = !!change.guests?.add.length;
 		const send = otherGuests(now) || invites ? await this.answer(ask.notify(invites ? 'invite' : change.reply ? 'reply' : 'change')) : 'none';
 
@@ -371,9 +370,15 @@ export class Editor {
 
 	/** Finishes or takes back a "this and following" change that was cut short, so no date shows twice. */
 	async repair(): Promise<void> {
-		const split = this.journal.load() as Split | null;
+		const split = this.journal.load() as Split | Copying | null;
 		if (!split) return;
 		try {
+			if ('to' in split) {
+				const first = await this.google.get(split.from, split.id);
+				// Still there, so the move didn't happen and the copy goes. If it's gone, the move was done.
+				if (first.status !== 'cancelled') await this.google.remove(split.to, split.newId, undefined, 'none');
+				return this.journal.save(null);
+			}
 			const series = await this.google.get(split.calendarId, split.seriesId);
 			if (series.status !== 'cancelled' && JSON.stringify(series.recurrence) === JSON.stringify(split.recurrence)) await this.google.remove(split.calendarId, split.newId, undefined, 'none');
 			this.journal.save(null);
@@ -385,6 +390,7 @@ export class Editor {
 
 	private async move(event: CalEvent, id: string, to: string, send: Send): Promise<Done> {
 		const from = event.calendarId;
+		if (isICloud(from) || isICloud(to)) return this.carry(event, id, to);
 		const alter: Alter = (e) => (e.calendarId === from && (e.id === id || e.seriesId === id) ? { ...e, calendarId: to } : e);
 		const name = (c: string) => this.store.calendars.find((x) => x.id === c)?.name ?? 'the other calendar';
 		return this.run(alter, [], async () => {
@@ -404,12 +410,47 @@ export class Editor {
 		});
 	}
 
+	/** Moves an event to or from an iCloud calendar: a copy first, and then the old one goes. */
+	private async carry(event: CalEvent, id: string, to: string): Promise<Done> {
+		const from = event.calendarId;
+		const newId = newEventId();
+		const rename = (x: string) => (x === id ? newId : newId + x.slice(id.length));
+		const alter: Alter = (e) => (e.calendarId === from && (e.id === id || e.seriesId === id) ? { ...e, calendarId: to, id: rename(e.id), ...(e.seriesId ? { seriesId: newId } : {}), etag: undefined } : e);
+		return this.run(alter, [], async () => {
+			const before = await this.google.get(from, id);
+			if (before.status === 'cancelled') throw new Error('This event was deleted somewhere else, so it can\'t be moved.');
+			if (before.attendees?.length) throw new Error('An event with guests can\'t move between Google and iCloud, because its guests would be told it was cancelled.');
+			const fixed = this.local(from, before).fixed;
+			if (fixed) throw new Error(fixed);
+			const files = isICloud(from) && isICloud(to);
+			const changed = files || !before.recurrence ? [] : await this.google.exceptions(from, before);
+			if (changed.some((e) => e.status !== 'cancelled')) throw new Error('Some dates of this event were changed on their own, and those changes can\'t move between Google and iCloud.');
+			this.journal.save({ from, id, to, newId } satisfies Copying);
+			try {
+				if (files) await this.google.copy(from, id, to, newId);
+				else await this.google.insert(to, { ...portable(before, event, changed, isICloud(to)), id: newId }, 'none');
+				// With its version, so that a change made this very moment isn't lost with it.
+				await this.google.remove(from, id, before.etag, 'none');
+			} catch (e) {
+				await this.repair();
+				if (!this.journal.load()) throw e;
+				throw new Error('The move stopped halfway, so the event may show in both calendars for now. It will be put right the next time the calendar loads.', { cause: e });
+			}
+			this.journal.save(null);
+			await this.relink(from, (x) => (x === id || splitId(x)?.series === id ? { calendarId: to, id: rename(x) } : null));
+			const event2 = alter(event) as CalEvent;
+			const name = this.store.calendars.find((x) => x.id === to)?.name ?? 'the other calendar';
+			// Going back from the other service would lose what only the first one keeps, such as an event's own color.
+			return { done: { text: `Moved to ${name}.`, event: event2, ...(files ? { undo: async () => void (await this.carry(event2, newId, from)) } : {}) }, keep: [alter, []] };
+		});
+	}
+
 	/** Google drops a person's own settings, such as reminders, when an event changes calendars. This puts them back. */
 	private async restore(old: GoogleEvent, calendarId: string): Promise<void> {
 		const now = await this.google.get(calendarId, old.id);
 		const body: Body = Object.fromEntries(OWN.flatMap((k) => (old[k] === undefined || (k === 'reminders' && old.reminders?.useDefault) || settingText(old[k]) === settingText(now[k]) ? [] : [[k, old[k]]])));
 		const done = old.extendedProperties?.private?.[DONE];
-		if (done && now.extendedProperties?.private?.[DONE] !== done) body.extendedProperties = { private: { [DONE]: done } };
+		if (done && now.extendedProperties?.private?.[DONE] !== done) body.extendedProperties = { private: { ...now.extendedProperties?.private, [DONE]: done } };
 		if (Object.keys(body).length) await this.google.patch(calendarId, old.id, body, now.etag, 'none');
 	}
 
@@ -528,8 +569,8 @@ export class Editor {
 						],
 					}
 				: {}),
-			...(c.meet === 'add' ? meetRequest() : c.meet ? { conferenceData: null } : {}),
-			...(c.done === undefined ? {} : { extendedProperties: { private: { [DONE]: c.done ? '1' : '0' } } }),
+			...(c.meet === 'add' ? meetRequest() : c.meet ? { conferenceData: null, ...(base.url ? { url: null } : {}) } : {}),
+			...(c.done === undefined ? {} : { extendedProperties: { private: { ...base.extendedProperties?.private, [DONE]: c.done ? '1' : '0' } } }),
 		};
 	}
 
@@ -550,6 +591,30 @@ export class Editor {
 	}
 }
 
+/** An event in the fields that Google and iCloud both have. What only one of them keeps becomes a link, where it can. */
+function portable(e: GoogleEvent, shown: CalEvent, changed: GoogleEvent[], toICloud: boolean): Body {
+	const zone = e.start?.timeZone ?? deviceZone();
+	const links = toICloud ? (e.attachments ?? []).map((a) => [a.title ?? '', a.fileUrl ?? '']) : [['', e.url ?? '']];
+	let description = e.description ?? '';
+	const has = new Set(findLinks(description).map((l) => l.url));
+	for (const [name = '', url = ''] of links) if (url && !has.has(url) && url !== e.location) description = addLink(description, name, url);
+	const off = changed.filter((x) => x.originalStartTime).map((x) => wallOf(x.originalStartTime, zone));
+	const meet = e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri;
+	return {
+		summary: e.summary ?? '',
+		...(description ? { description } : {}),
+		...(e.location ? { location: e.location } : {}),
+		start: { ...e.start, ...(e.start?.date ? {} : { timeZone: zone }) },
+		end: { ...e.end, ...(e.end?.date ? {} : { timeZone: e.end?.timeZone ?? zone }) },
+		...(e.recurrence ? { recurrence: [...e.recurrence, ...skipLine(off, zone)] } : {}),
+		reminders: { useDefault: false, overrides: (shown.reminders ?? []).slice(0, 5).map((minutes) => ({ method: 'popup', minutes })) },
+		...(e.transparency === 'transparent' ? { transparency: e.transparency } : {}),
+		...(e.visibility && e.visibility !== 'default' ? { visibility: e.visibility } : {}),
+		...(e.extendedProperties?.private?.[DONE] ? { extendedProperties: { private: { [DONE]: e.extendedProperties.private[DONE] } } } : {}),
+		...(toICloud && meet ? { url: meet } : {}),
+	};
+}
+
 /** What a copy of an event keeps. */
 export const copiedFields = (e: CalEvent, full: GoogleEvent | null): Body =>
 	full
@@ -561,7 +626,7 @@ const OWN = ['reminders', 'colorId', 'transparency', 'visibility'] as const;
 /** For comparing. Google can send the same reminders in another order. */
 const settingText = (v: GoogleEvent[(typeof OWN)[number]]) =>
 	typeof v === 'object' ? JSON.stringify([!!v.useDefault, (v.overrides ?? []).map((r) => `${r.method} ${r.minutes}`).sort()]) : v;
-const ODD_RULE = 'This event repeats in an unusual way that this plugin can\'t change safely. Choose "This event", or change the series in Google Calendar.';
+const ODD_RULE = 'This event repeats in an unusual way that this plugin can\'t change safely. Choose "This event", or change the series in its own calendar app.';
 const same: Alter = (e) => e;
 const isSame = (a: CalEvent, b: CalEvent) => a.id === b.id && a.calendarId === b.calendarId;
 const replace = (old: CalEvent, now: CalEvent): Alter => (e) => (isSame(e, old) ? now : e);

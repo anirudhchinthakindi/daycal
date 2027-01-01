@@ -6,6 +6,9 @@ import { readDevice, saveDevice } from './device';
 import { PROTOCOL, SignInError } from './google/auth';
 import type { CalendarEntry } from './google/google';
 import { liveChecks, type Result } from './google/livecheck';
+import { type ICloudLogin, PASSWORD_HELP } from './icloud/dav';
+import { isICloud } from './icloud/icloud';
+import { icloudChecks, TEST_NAME } from './icloud/livecheck';
 import { TEST_CALENDARS } from './local';
 import type DayCal from './main';
 import { CodeModal, ConnectModal, message } from './ui/connect';
@@ -75,6 +78,7 @@ export class SettingsTab extends PluginSettingTab {
 			const list = containerEl.createEl('ul', { cls: 'daycal-checks' });
 			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
 		}
+		if (login) this.showICloud();
 		this.showPreferences();
 		this.showReminders();
 		if (login) this.showTasks();
@@ -85,6 +89,84 @@ export class SettingsTab extends PluginSettingTab {
 			const list = containerEl.createEl('ul');
 			for (const c of this.calendars) list.createEl('li', { text: `${c.name}${c.canEdit ? '' : ' (view only)'}` });
 		}
+	}
+
+	private showICloud(): void {
+		const { plugin } = this;
+		const el = this.containerEl;
+		const apple = plugin.icloud.login;
+		new Setting(el).setName('iCloud calendars').setHeading();
+		if (apple) {
+			const test = plugin.store.calendars.find((c) => isICloud(c.id) && c.canEdit && c.name.replace(' (iCloud)', '') === TEST_NAME);
+			if (test)
+				new Setting(el)
+					.setName('iCloud editing checks')
+					.setDesc(`Creates, changes and deletes its own events in your iCloud calendar "${TEST_NAME}", and nowhere else. Takes about a minute.`)
+					.addButton((b) =>
+						b.setButtonText('Run checks').setDisabled(this.busy).onClick(() => {
+							this.results = [];
+							void this.run('Checking…', async () => {
+								const status = this.containerEl.querySelector('[role=status]');
+								this.results = await plugin.inTurn(() => icloudChecks(plugin.google, plugin.editor, test.id, (name) => status?.setText(`Checking: ${name}…`)));
+								return `${this.results.filter((r) => !r.problem).length} of ${this.results.length} iCloud checks passed.`;
+							});
+						}),
+					);
+			new Setting(el)
+				.setName('Connected to iCloud')
+				.setDesc(`As ${apple.email}, on this device only.`)
+				.addButton((b) =>
+					b.setButtonText('Disconnect').onClick(async () => {
+						const left = plugin.changes.waiting.filter((w) => isICloud(w.base.calendarId));
+						if (left.length && !(await choose(this.app, 'Disconnect anyway?', `${left.length === 1 ? '1 change to iCloud hasn\'t' : `${left.length} changes to iCloud haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
+						for (const w of left) plugin.changes.discard(w);
+						this.useICloud(null);
+						this.status = 'iCloud disconnected.';
+						this.display();
+					}),
+				);
+			return;
+		}
+		const help = createFragment();
+		help.appendText('Shows your iCloud calendars next to Google\'s. This needs an app-specific password, which you make at account.apple.com and can take back there. Never enter your Apple account\'s own password. ');
+		help.createEl('a', { text: 'How to make one', href: PASSWORD_HELP });
+		let email = '', password = '';
+		new Setting(el).setDesc(help);
+		new Setting(el).setName('Apple account email').addText((t) => {
+			t.inputEl.type = 'email';
+			t.onChange((v) => (email = v.trim()));
+		});
+		new Setting(el)
+			.setName('App-specific password')
+			.setDesc('Kept in this device\'s Obsidian secret storage, not in your vault. Enter it on each device.')
+			.addText((t) => {
+				t.inputEl.type = 'password';
+				t.setPlaceholder('xxxx-xxxx-xxxx-xxxx').onChange((v) => (password = v.trim()));
+			})
+			.addButton((b) =>
+				b.setButtonText('Connect').setCta().setDisabled(this.busy).onClick(() =>
+					this.run('Connecting to iCloud…', async () => {
+						if (!email || !password) throw new Error('Enter the email and the password first.');
+						// Apple shows these as four groups of four letters. Anything else is likely the account's own password.
+						if (!/^[a-z]{4}(-?[a-z]{4}){3}$/i.test(password)) throw new Error('That doesn\'t look like an app-specific password. It has 16 letters, such as xxxx-xxxx-xxxx-xxxx. Don\'t use your Apple account\'s own password here.');
+						this.useICloud({ email, password });
+						try {
+							const found = await plugin.google.icloud.calendars();
+							plugin.rebuild();
+							return `Connected to iCloud. ${found.length === 1 ? '1 calendar' : `${found.length} calendars`} found.`;
+						} catch (e) {
+							this.useICloud(null);
+							throw e;
+						}
+					}),
+				),
+			);
+	}
+
+	private useICloud(login: ICloudLogin | null): void {
+		this.plugin.icloud.save(login);
+		this.plugin.dav.forget();
+		if (!login) this.plugin.rebuild();
 	}
 
 	private showPreferences(): void {
@@ -302,6 +384,7 @@ export class SettingsTab extends PluginSettingTab {
 					if (left && !(await choose(this.app, 'Disconnect anyway?', `${left === 1 ? '1 change hasn\'t' : `${left} changes haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
 					this.plugin.changes.clear();
 					this.plugin.auth.disconnect();
+					this.useICloud(null);
 					this.plugin.store.clear();
 					this.plugin.rebuild();
 					this.calendars = [];

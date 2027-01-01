@@ -1,5 +1,6 @@
 import { type Ask, Cancelled, type Change, type Done, draftOf, type Editor, preview } from '../google/edit';
-import { type GoogleCalendar, GoogleError, type Send, UnsureError } from '../google/google';
+import { GoogleError, type Send, type Service, UnsureError } from '../google/google';
+import { isICloud } from '../icloud/icloud';
 import { type CalEvent, type GoogleEvent, setTick } from './model';
 import { SignInError } from '../google/auth';
 import { describe, type EventStore } from './store';
@@ -48,7 +49,7 @@ export class Changes {
 
 	constructor(
 		private editor: Editor,
-		private google: GoogleCalendar,
+		private google: Service,
 		private store: EventStore,
 		private disk: { load: () => unknown; save: (v: unknown) => void },
 	) {
@@ -160,6 +161,7 @@ export class Changes {
 		const repeats = !!shown.seriesId && now?.kind !== 'create';
 		if (change.recurrence && now?.kind !== 'create') throw new Error('Connect to the internet to change how an event repeats.');
 		if (repeats && change.calendarId && change.calendarId !== shown.calendarId) throw new Error('Connect to the internet to move a repeating event to another calendar.');
+		if (now?.kind !== 'create' && change.calendarId && change.calendarId !== shown.calendarId && (isICloud(change.calendarId) || isICloud(shown.calendarId))) throw new Error('Connect to the internet to move an event to or from iCloud.');
 		const base = now?.base ?? shown;
 		const all = now ? together(now.change, change) : change;
 		if (now?.kind !== 'create' && all.calendarId === base.calendarId) delete all.calendarId;
@@ -170,7 +172,7 @@ export class Changes {
 			...(quiet && (!now || now.quiet) ? { quiet } : {}),
 			...(tried || now?.tried ? { tried: true } : {}),
 		};
-		if (now?.kind === 'create' && now.tried && w.base.calendarId !== now.base.calendarId) throw new Error('Connect to the internet to move this event to another calendar. Google may already have it in this one.');
+		if (now?.kind === 'create' && now.tried && w.base.calendarId !== now.base.calendarId) throw new Error('Connect to the internet to move this event to another calendar. It may already be saved in this one.');
 		this.put(now ?? null, w);
 		return { text: repeats ? 'Saved on this device for this date only. It will sync when there\'s internet.' : LATER, event: this.look(w), ...(change.when ? { undo: () => this.takeBack(w, now ?? null) } : {}) };
 	}

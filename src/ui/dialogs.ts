@@ -6,7 +6,7 @@ import { type CalEvent, formatWhen, toPlain } from '../data/model';
 /** Why a change didn't work, in words. */
 export const reason = (e: unknown): string => {
 	const text = e instanceof Error ? e.message : String(e);
-	return e instanceof GoogleError ? `Google didn't accept this change, so nothing was saved: ${text}` : text;
+	return e instanceof GoogleError ? `${e.service} didn't accept this change, so nothing was saved: ${text}` : text;
 };
 
 interface Choice<T> {

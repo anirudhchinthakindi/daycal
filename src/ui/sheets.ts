@@ -81,7 +81,7 @@ export class WaitingModal extends Modal {
 	}
 
 	private async discard(w: Waiting, e: CalEvent): Promise<void> {
-		if (await choose(this.app, 'Discard this change?', `${e.title} goes back to how it is in Google Calendar.${w.kind === 'create' ? ' This new event will be gone.' : ''}`, [{ label: 'Discard change', value: true, style: 'mod-warning' }], 'Keep it'))
+		if (await choose(this.app, 'Discard this change?', `${e.title} goes back to how it was before.${w.kind === 'create' ? ' This new event will be gone.' : ''}`, [{ label: 'Discard change', value: true, style: 'mod-warning' }], 'Keep it'))
 			await this.plugin.inTurn(async () => this.plugin.changes.discard(w));
 	}
 

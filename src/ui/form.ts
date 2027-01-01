@@ -1,3 +1,4 @@
+import { isICloud } from '../icloud/icloud';
 import { type App, setIcon } from 'obsidian';
 import type { BookingPage } from '../data/booking';
 import { pickBookingPage } from './booking';
@@ -99,7 +100,12 @@ export class EventForm {
 			el.createEl('p', { cls: 'daycal-muted', text: 'Guests, reminders, repeats and meeting links can be changed once this event has synced.' });
 		} else {
 			this.addMeeting(meeting);
-			this.addGuests(this.section('Guests'));
+			const guests = this.section('Guests');
+			this.addGuests(guests);
+			// iCloud emails guests by itself, so they can't be added there. Ones already typed in stay visible.
+			const show = () => guests.toggle(!isICloud(this.calendar.value) || this.added.length > 0 || !!event?.attendees?.length);
+			this.calendar.addEventListener('change', show);
+			show();
 			this.addReminders(this.section('Reminders'));
 		}
 
@@ -508,7 +514,12 @@ export class EventForm {
 
 	private addReminders(el: HTMLElement): void {
 		const list = el.createDiv();
-		const now = () => this.reminders ?? this.input.event?.reminders ?? { useDefault: true };
+		const usual = () => !isICloud(this.calendar.value);
+		const now = () => {
+			const r = this.reminders ?? this.input.event?.reminders ?? { useDefault: true };
+			// Moving an event to iCloud takes its reminders along. A new one there starts without any.
+			return r.useDefault && !usual() && !this.input.event ? { useDefault: false } : r;
+		};
 		const pick = el.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Add reminder' } });
 		const set = (overrides: Array<{ method?: string; minutes?: number }>) => {
 			this.reminders = { useDefault: false, overrides };
@@ -529,7 +540,7 @@ export class EventForm {
 				});
 			pick.empty();
 			pick.createEl('option', { value: '', text: 'Add reminder…' });
-			if (!useDefault) pick.createEl('option', { value: 'usual', text: 'This calendar\'s usual reminders' });
+			if (!useDefault && usual()) pick.createEl('option', { value: 'usual', text: 'This calendar\'s usual reminders' });
 			for (const m of REMINDERS) if (useDefault || !overrides.some((o) => o.minutes === m && o.method !== 'email')) pick.createEl('option', { value: String(m), text: formatReminder(m) });
 			// Google allows five.
 			pick.toggle(!!useDefault || overrides.length < 5);
@@ -543,6 +554,7 @@ export class EventForm {
 				set([...(useDefault ? [] : overrides), { method: 'popup', minutes: Number(pick.value) }]);
 			}
 		});
+		this.calendar.addEventListener('change', draw);
 		draw();
 	}
 

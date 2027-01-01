@@ -1,5 +1,5 @@
 import type { Ask, Editor, Scope } from './edit';
-import { type GoogleCalendar, GoogleError, newEventId } from './google';
+import { type Service, GoogleError, newEventId } from './google';
 import { addDays, type CalEvent, dayKey, toDate } from '../data/model';
 
 export interface Result {
@@ -11,11 +11,8 @@ export interface Result {
 const TITLE = 'Obsidian check';
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/**
- * Tries the plugin's changes on the two real test calendars, for the parts of Google's behavior that its documentation
- * leaves open. No guests are involved, and everything it makes is deleted at the end.
- */
-export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]: [string, string], progress: (name: string) => void): Promise<Result[]> {
+/** Runs checks one by one and keeps what came of them. */
+export function checker(progress: (name: string) => void) {
 	const results: Result[] = [];
 	const check = async (name: string, run: () => Promise<void>) => {
 		progress(name);
@@ -29,6 +26,15 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 	const same = (what: string, got: unknown, want: unknown) => {
 		if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
 	};
+	return { results, check, same };
+}
+
+/**
+ * Tries the plugin's changes on the two real test calendars, for the parts of Google's behavior that its documentation
+ * leaves open. No guests are involved, and everything it makes is deleted at the end.
+ */
+export async function liveChecks(google: Service, editor: Editor, [a, b]: [string, string], progress: (name: string) => void): Promise<Result[]> {
+	const { results, check, same } = checker(progress);
 	let scope: Scope = 'this';
 	const ask: Ask = { scope: async () => scope, notify: async () => 'none', warn: async () => true, conflict: async () => 'mine' };
 

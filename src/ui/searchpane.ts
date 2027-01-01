@@ -1,5 +1,5 @@
 import { SignInError } from '../google/auth';
-import { type CalendarEntry, type GoogleCalendar, mapLimit } from '../google/google';
+import { type CalendarEntry, type Service, mapLimit } from '../google/google';
 import { type CalEvent, formatWhen } from '../data/model';
 import { dot } from './panel';
 import { matches, matchesEvent, rank, snippet, words } from '../data/search';
@@ -33,7 +33,7 @@ export class SearchPane implements ListPane {
 
 	constructor(
 		private store: EventStore,
-		private google: GoogleCalendar,
+		private google: Service,
 		private open: (e: CalEvent) => void,
 		close: () => void,
 	) {
@@ -80,7 +80,7 @@ export class SearchPane implements ListPane {
 		const text = this.input.value.trim();
 		// One letter would match most of the calendar, so Google is asked from two on.
 		const ask = text.length > 1 && navigator.onLine;
-		this.note = ask ? 'Still searching Google…' : text.length > 1 ? 'No internet. Searching saved events only.' : '';
+		this.note = ask ? 'Still searching…' : text.length > 1 ? 'No internet. Searching saved events only.' : '';
 		this.render();
 		if (ask) this.timer = window.setTimeout(() => void this.ask(text), WAIT_MS);
 	}

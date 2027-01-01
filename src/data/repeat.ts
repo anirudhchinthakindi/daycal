@@ -13,6 +13,15 @@ export function wallTime(d: Date, zone: string): string {
 	return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 
+/** A clock time on a date in a zone, as an instant. */
+export function instant(wall: string, zone: string): Date {
+	const guess = new Date(`${wall}Z`);
+	const off = (d: Date) => +new Date(`${wallTime(d, zone)}Z`) - +d;
+	// Twice, because the first guess can land on the other side of a clock change.
+	const first = new Date(+guess - off(guess));
+	return new Date(+guess - off(first));
+}
+
 const utcDay = (date: string) => new Date(`${date.slice(0, 10)}T00:00:00Z`);
 export const dayShift = (from: string, to: string) => Math.round((+utcDay(to) - +utcDay(from)) / 86_400_000);
 export const shiftDate = (date: string, days: number) => new Date(+utcDay(date) + days * 86_400_000).toISOString().slice(0, 10);
@@ -41,6 +50,7 @@ export function moveRule(recurrence: string[], from: string, to: string): string
 	if (!shift) return recurrence;
 	const out: string[] = [];
 	for (const line of recurrence) {
+		if (/^(RDATE|EXRULE)/i.test(line)) return null;
 		if (!isRule(line)) {
 			out.push(line);
 			continue;

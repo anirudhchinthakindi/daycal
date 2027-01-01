@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync } from 'node:fs';
 import esbuild from 'esbuild';
 // RELEASE=1 tests the copy for daily use, which has no list of calendars.
-const writableCalendars = process.env.RELEASE ? undefined : ['events', 'tasks', 'important', 'test-calendar@group.calendar.google.com'];
+const writableCalendars = process.env.RELEASE ? undefined : ['events', 'tasks', 'important', 'test-calendar@group.calendar.google.com', 'icloud:home', 'icloud:check'];
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
 await esbuild.build({

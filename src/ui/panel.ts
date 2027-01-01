@@ -1,3 +1,4 @@
+import { isICloud } from '../icloud/icloud';
 import { Notice, setIcon } from 'obsidian';
 import type { App, TFile } from 'obsidian';
 import type { Reply } from '../google/edit';
@@ -184,7 +185,7 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 	if (!actions.notes.own.length && !old) plus('Note', actions.addNote);
 	if (!locked) {
 		const missing: Array<[string, Field, boolean]> = [
-			['Link', 'links', !links.length], ['Meeting', 'meeting', !e.meeting && !e.meet], ['Location', 'location', !e.location], ['Guest', 'guests', !e.guests],
+			['Link', 'links', !links.length], ['Meeting', 'meeting', !e.meeting && !e.meet], ['Location', 'location', !e.location], ['Guest', 'guests', !e.guests && !isICloud(e.calendarId)],
 			['Reminder', 'reminders', !e.reminders?.length], ['Repeat', 'repeat', !e.seriesId],
 		];
 		for (const [name, field, show] of missing)

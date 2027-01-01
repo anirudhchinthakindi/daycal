@@ -1,6 +1,7 @@
 import type { App } from 'obsidian';
 import { SignInError } from '../google/auth';
-import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from '../google/google';
+import { type CalendarEntry, GoogleError, mapLimit, type Service } from '../google/google';
+import { isICloud } from '../icloud/icloud';
 import { TEST_CALENDARS } from '../local';
 import { addDays, type CalEvent, monthsBetween, monthStart, overlaps, toDate } from './model';
 
@@ -43,7 +44,7 @@ export class EventStore {
 
 	constructor(
 		private app: App,
-		private google: GoogleCalendar,
+		private google: Service,
 	) {
 		this.calendars = this.sorted((this.read('calendars') as CalendarEntry[] | null) ?? []);
 		this.index = (this.read('index') as Index | null) ?? { months: {}, updatedAt: 0 };
@@ -174,7 +175,7 @@ export class EventStore {
 	}
 	/** Why an invitation can't be answered here. A guest can answer even when only the organizer can change the event. */
 	lockedReply(e: CalEvent): string {
-		return this.lockedCalendar(e.calendarId);
+		return this.lockedCalendar(e.calendarId) || (isICloud(e.calendarId) ? (e.fixed ?? '') : '');
 	}
 	get offline(): boolean {
 		return !navigator.onLine || this.problem?.kind === 'offline';
@@ -212,7 +213,7 @@ export class EventStore {
 			this.calendars = this.sorted(calendars);
 			this.save('calendars', calendars);
 			const hidden = this.hidden;
-			const failed: unknown[] = [];
+			const failed: Array<{ id: string; error: unknown }> = [];
 			const shown = calendars.filter((c) => !hidden.has(c.id));
 			await mapLimit(shown, 6, async (c) => {
 				try {
@@ -225,7 +226,7 @@ export class EventStore {
 						this.month(key)[c.id] = events.filter((e) => overlaps(e, monthStart(key), monthStart(key, 1)));
 					}
 				} catch (e) {
-					failed.push(e);
+					failed.push({ id: c.id, error: e });
 				}
 			});
 			if (generation !== this.generation) return;
@@ -237,7 +238,9 @@ export class EventStore {
 			this.problem = !failed.length
 				? null
 				: failed.length === shown.length
-					? describe(failed[0])
+					? describe(failed[0]?.error)
+					: failed.every((f) => isICloud(f.id))
+						? { kind: 'some', text: `Your iCloud calendars couldn't be updated. ${whyNot(failed[0]?.error)}`.trim() }
 					: { kind: 'some', text: `${failed.length} of ${shown.length} calendars couldn't be updated.` };
 		} catch (e) {
 			if (generation === this.generation) this.problem = describe(e);
@@ -293,10 +296,12 @@ export class EventStore {
 	}
 }
 
+const whyNot = (e: unknown) => (e instanceof Error && !/net::|network|offline/i.test(e.message) ? e.message : '');
+
 /** Plain words for what went wrong. */
 export function describe(e: unknown): Problem {
 	if (e instanceof SignInError) return { kind: 'signin', text: e.message };
-	if (e instanceof GoogleError) return { kind: 'error', text: `Google couldn't load your calendar: ${e.message}` };
+	if (e instanceof GoogleError) return { kind: 'error', text: `${e.service} couldn't load your calendar: ${e.message}` };
 	if (!navigator.onLine || /ERR_INTERNET|ERR_NETWORK|ERR_NAME|offline|network|connection/i.test(String(e)))
 		return { kind: 'offline', text: 'No internet. Showing saved events.' };
 	return { kind: 'error', text: `Couldn't load your calendar: ${e instanceof Error ? e.message : String(e)}` };

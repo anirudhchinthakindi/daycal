@@ -1091,7 +1091,7 @@ export class CalendarView extends ItemView {
 		// It may have been moved to another calendar in another app.
 		found ??= this.store.all().find((e) => sameEvent(e.id, id));
 		if (!found) {
-			new Notice('This event isn\'t in Google Calendar anymore. Your note is unchanged.');
+			new Notice('This event isn\'t in your calendar anymore. Your note is unchanged.');
 			return;
 		}
 		this.sheet?.close();

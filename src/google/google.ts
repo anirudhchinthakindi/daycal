@@ -12,6 +12,7 @@ export class GoogleError extends Error {
 		message: string,
 		/** An earlier try of the same change had no clear answer, so Google may already have made it. */
 		public retried = false,
+		public service = 'Google',
 	) {
 		super(message);
 	}
@@ -23,8 +24,9 @@ export class UnsureError extends Error {
 	constructor(
 		/** The internet was the reason. */
 		public offline = false,
+		service = 'Google',
 	) {
-		super('Google didn\'t confirm this change. It may or may not have been saved, so check the event before trying again.');
+		super(`${service} didn't confirm this change. It may or may not have been saved, so check the event before trying again.`);
 	}
 }
 
@@ -64,13 +66,16 @@ interface EventPage {
 	defaultReminders?: Array<{ method?: string; minutes?: number }>;
 }
 
-const sleep = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
+export const sleep = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
 /** Google event IDs may use only 0-9 and a-v; hex fits. Made here so a retried create cannot duplicate. */
 export function newEventId(): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(16));
 	return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** What the rest of the plugin asks of a calendar service. */
+export type Service = Pick<GoogleCalendar, keyof GoogleCalendar>;
 
 export class GoogleCalendar {
 	constructor(private token: (force?: boolean) => Promise<string>) {}
@@ -199,25 +204,16 @@ export class GoogleCalendar {
 		}
 	}
 
+	/** Copies an event with everything in it. Only iCloud has files that can be copied that way. */
+	copy(_calendarId: string, _id: string, _to: string, _newId: string): Promise<GoogleEvent> {
+		return Promise.reject(new Error('Google moves events instead.'));
+	}
+
 	/** Every change goes through here, so a calendar outside the allowlist can never be written to. */
 	private async write<T>(method: string, calendarId: string, path: string, send: Send, body?: Body, etag?: string, more = ''): Promise<T> {
 		check(calendarId);
 		const url = `/calendars/${encodeURIComponent(calendarId)}/events${path}?sendUpdates=${send}${body && 'conferenceData' in body ? '&conferenceDataVersion=1' : ''}${body?.attachments ? '&supportsAttachments=true' : ''}${more}`;
-		let unclear = 0;
-		for (let wait = 500; ; wait *= 2) {
-			try {
-				return await this.send<T>(method, url, body, etag);
-			} catch (e) {
-				if (e instanceof SignInError) throw e;
-				const refused = e instanceof GoogleError && e.status < 500;
-				if (refused && !e.busy) throw unclear ? new GoogleError(e.status, e.message, true) : e;
-				// A rate limit means nothing was done. Anything else may have reached Google, so one more try settles it.
-				if (!refused) unclear++;
-				if (unclear > 1) throw new UnsureError(!(e instanceof GoogleError));
-				if (wait > 4000) throw e;
-			}
-			await sleep(wait * (1 + Math.random() / 2));
-		}
+		return insist(() => this.send<T>(method, url, body, etag), 'Google');
 	}
 
 	private async send<T>(method: string, path: string, body?: unknown, etag?: string): Promise<T> {
@@ -251,7 +247,26 @@ export class GoogleCalendar {
 	}
 }
 
-function check(calendarId: string): void {
+/** Sends a change, and once more if it isn't clear whether it arrived. */
+export async function insist<T>(send: () => Promise<T>, service: string): Promise<T> {
+	let unclear = 0;
+	for (let wait = 500; ; wait *= 2) {
+		try {
+			return await send();
+		} catch (e) {
+			if (e instanceof SignInError) throw e;
+			const refused = e instanceof GoogleError && e.status < 500;
+			if (refused && !e.busy) throw unclear ? new GoogleError(e.status, e.message, true, service) : e;
+			// A rate limit means nothing was done. Anything else may have arrived, so one more try settles it.
+			if (!refused) unclear++;
+			if (unclear > 1) throw new UnsureError(!(e instanceof GoogleError), service);
+			if (wait > 4000) throw e;
+		}
+		await sleep(wait * (1 + Math.random() / 2));
+	}
+}
+
+export function check(calendarId: string): void {
 	if (TEST_CALENDARS && !TEST_CALENDARS.includes(calendarId)) throw new Error('Blocked: this copy can only change your test calendars.');
 }
 const eventPath = (calendarId: string, id: string) => `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`;
@@ -259,7 +274,7 @@ const eventPath = (calendarId: string, id: string) => `/calendars/${encodeURICom
 export const timeOf = (t?: GoogleTime) => Date.parse(t?.dateTime ?? `${t?.date}T00:00:00Z`);
 
 /** True when an event already has everything a change asked for. */
-function holds(there: unknown, wanted: unknown, key = ''): boolean {
+export function holds(there: unknown, wanted: unknown, key = ''): boolean {
 	if (key === 'createRequest') return true;
 	if (wanted === null || wanted === undefined) return there === null || there === undefined;
 	if (key === 'dateTime') return Date.parse(there as string) === Date.parse(wanted as string);
@@ -268,7 +283,7 @@ function holds(there: unknown, wanted: unknown, key = ''): boolean {
 	return wanted === '' || wanted === false ? (there ?? wanted) === wanted : there === wanted;
 }
 
-const isBusy = (status: number, text: string) => status === 429 || status >= 500 || (status === 403 && /rateLimitExceeded/i.test(text));
+export const isBusy = (status: number, text: string) => status === 429 || status >= 500 || (status === 403 && /rateLimitExceeded/i.test(text));
 
 function toEvents(calendarId: string, pages: EventPage[]): CalEvent[] {
 	return pages.flatMap((p) => {

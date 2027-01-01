@@ -6,6 +6,9 @@ import { EventStore } from './data/store';
 import { Auth, PROTOCOL } from './google/auth';
 import { Editor } from './google/edit';
 import { GoogleCalendar } from './google/google';
+import { Dav, ICloudAuth } from './icloud/dav';
+import { ICloudCalendar } from './icloud/icloud';
+import { Calendars } from './icloud/router';
 import { EventNotes } from './notes';
 import { Reminders } from './reminders';
 import { readSettings, type Settings, SettingsTab } from './settings';
@@ -25,7 +28,11 @@ const AHEAD_DAYS = 28;
 
 export default class DayCal extends Plugin {
 	auth!: Auth;
-	google!: GoogleCalendar;
+	icloud!: ICloudAuth;
+	/** iCloud's server. */
+	dav!: Dav;
+	/** Google's calendars and iCloud's. */
+	google!: Calendars;
 	store!: EventStore;
 	editor!: Editor;
 	changes!: Changes;
@@ -35,7 +42,9 @@ export default class DayCal extends Plugin {
 	async onload(): Promise<void> {
 		this.settings = readSettings(await this.loadData());
 		this.auth = new Auth(this.app);
-		this.google = new GoogleCalendar((force) => this.auth.token(force));
+		this.icloud = new ICloudAuth(this.app);
+		this.dav = new Dav(() => this.icloud.login);
+		this.google = new Calendars(new GoogleCalendar((force) => this.auth.token(force)), new ICloudCalendar(this.dav), () => !!this.icloud.login, () => this.store.calendars);
 		this.store = new EventStore(this.app, this.google);
 		this.notes = new EventNotes(this.app, this.settings);
 		this.editor = new Editor(

@@ -69,6 +69,13 @@ export interface GoogleEvent {
 	attachments?: Array<{ title?: string; fileUrl?: string }>;
 	reminders?: { useDefault?: boolean; overrides?: Array<{ method?: string; minutes?: number }> };
 	extendedProperties?: { private?: Record<string, string> };
+	// ---- Only from iCloud ----
+	/** The event's own web address field. */
+	url?: string;
+	/** Why it can't be changed here. */
+	fixed?: string;
+	/** Where a new event takes the details from that only Apple's apps know about. */
+	copyOf?: string;
 }
 
 /** Where Google keeps whether a task is done. Only this plugin shows it. */
@@ -103,7 +110,9 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 	const reminders = e.reminders?.useDefault
 		? defaultReminders
 		: (e.reminders?.overrides ?? []).flatMap((r) => (r.method === 'popup' && r.minutes !== undefined ? [r.minutes] : []));
-	const meeting = findMeeting(video, e.conferenceData?.conferenceSolution?.name, e.location, e.description);
+	const meeting = findMeeting(video, e.conferenceData?.conferenceSolution?.name, e.location, e.description) ?? findMeeting(undefined, undefined, e.url);
+	const own = e.url && e.url !== meeting?.url ? webUrl(e.url) : null;
+	const files = [...(own ? [{ title: own.hostname, url: own.href }] : []), ...(e.attachments ?? []).flatMap((a) => (a.fileUrl && webUrl(a.fileUrl) ? [{ title: a.title || 'File', url: a.fileUrl }] : []))];
 	const made = e.conferenceData?.createRequest?.status?.statusCode;
 	// Empty parts are left out to keep the saved copy small.
 	return {
@@ -124,9 +133,7 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 				}
 			: {}),
 		...(meeting ? { meeting } : made === 'pending' ? { meet: 'pending' as const } : made === 'failure' ? { meet: 'failed' as const } : {}),
-		...(e.attachments?.length
-			? { files: e.attachments.flatMap((a) => (a.fileUrl && webUrl(a.fileUrl) ? [{ title: a.title || 'File', url: a.fileUrl }] : [])) }
-			: {}),
+		...(files.length ? { files } : {}),
 		...(reminders.length ? { reminders } : {}),
 		...(e.extendedProperties?.private?.[DONE] === '1' ? { done: true } : {}),
 		...(e.etag ? { etag: e.etag } : {}),
@@ -135,6 +142,7 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 }
 
 function whyFixed(e: GoogleEvent): string {
+	if (e.fixed) return e.fixed;
 	if (e.eventType && e.eventType !== 'default') return 'Google made this kind of event, so it can only be changed in Google Calendar.';
 	if (e.locked) return 'This event is locked.';
 	if (e.organizer && !e.organizer.self && !e.guestsCanModify) return 'Only the organizer can change this event.';
@@ -276,7 +284,7 @@ export interface Line {
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-const decode = (s: string) =>
+export const decode = (s: string) =>
 	s.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi, (all, dec?: string, hex?: string, name?: string) => {
 		if (name) return ENTITIES[name.toLowerCase()] ?? all;
 		const code = dec ? Number(dec) : parseInt(hex as string, 16);
