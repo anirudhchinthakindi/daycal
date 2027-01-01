@@ -14,6 +14,39 @@ export function button(parent: HTMLElement, info: DomElementInfo): HTMLButtonEle
 	return b;
 }
 
+/**
+ * A handle that moves its row among its neighbors as the pointer goes past them. `shift` moves the row by one place, and
+ * says whether it could.
+ */
+export function dragRow(grip: HTMLElement, row: HTMLElement, shift: (by: 1 | -1) => boolean, done?: () => void): void {
+	grip.addEventListener('pointerdown', (down) => {
+		down.preventDefault();
+		grip.setPointerCapture(down.pointerId);
+		row.addClass('is-dragged');
+		let moved = false;
+		const middle = (x: Element | null) => {
+			const b = x?.getBoundingClientRect();
+			return b ? b.top + b.height / 2 : null;
+		};
+		const move = (e: PointerEvent) => {
+			const before = middle(row.previousElementSibling), after = middle(row.nextElementSibling);
+			if (before !== null && e.clientY < before) moved = shift(-1) || moved;
+			else if (after !== null && e.clientY > after) moved = shift(1) || moved;
+			if (!grip.hasPointerCapture(e.pointerId)) grip.setPointerCapture(e.pointerId);
+		};
+		const end = () => {
+			row.removeClass('is-dragged');
+			grip.removeEventListener('pointermove', move);
+			grip.removeEventListener('pointerup', end);
+			grip.removeEventListener('pointercancel', end);
+			if (moved) done?.();
+		};
+		grip.addEventListener('pointermove', move);
+		grip.addEventListener('pointerup', end);
+		grip.addEventListener('pointercancel', end);
+	});
+}
+
 const ITEM = /^\s*[-*]\s+\[([ xX])\]\s?/;
 
 /** A description as plain text mixed with checkboxes. Its value is ordinary text with `- [ ] item` lines. */
@@ -55,7 +88,7 @@ export class ChecklistEditor {
 		if (done !== undefined) {
 			const grip = el.createDiv({ cls: 'vault-calendar-grip', attr: { 'aria-hidden': 'true' } });
 			setIcon(grip, 'grip-vertical');
-			this.dragBy(grip, row);
+			dragRow(grip, row.el, (by) => this.shift(row, by));
 			row.box = el.createEl('input', { type: 'checkbox', attr: { 'aria-label': 'Done' } });
 			row.box.checked = done;
 			row.box.addEventListener('change', this.changed);
@@ -122,43 +155,17 @@ export class ChecklistEditor {
 		}
 	}
 
-	private shift(row: Row, by: number): void {
+	private shift(row: Row, by: number): boolean {
 		const i = this.rows.indexOf(row);
 		const other = this.rows[i + by];
-		if (!other) return;
+		if (!other) return false;
 		this.rows.splice(i, 1);
 		this.rows.splice(i + by, 0, row);
 		if (by < 0) other.el.before(row.el);
 		else other.el.after(row.el);
 		row.text.focus();
 		this.changed();
-	}
-
-	/** The row follows the finger by changing places with its neighbors. */
-	private dragBy(grip: HTMLElement, row: Row): void {
-		grip.addEventListener('pointerdown', (down) => {
-			down.preventDefault();
-			grip.setPointerCapture(down.pointerId);
-			row.el.addClass('is-dragged');
-			const move = (e: PointerEvent) => {
-				const i = this.rows.indexOf(row);
-				const middle = (r?: Row) => {
-					const b = r?.el.getBoundingClientRect();
-					return b ? b.top + b.height / 2 : null;
-				};
-				const before = middle(this.rows[i - 1]), after = middle(this.rows[i + 1]);
-				if (before !== null && e.clientY < before) this.shift(row, -1);
-				else if (after !== null && e.clientY > after) this.shift(row, 1);
-				if (!grip.hasPointerCapture(e.pointerId)) grip.setPointerCapture(e.pointerId);
-			};
-			const end = () => {
-				row.el.removeClass('is-dragged');
-				grip.removeEventListener('pointermove', move);
-			};
-			grip.addEventListener('pointermove', move);
-			grip.addEventListener('pointerup', end, { once: true });
-			grip.addEventListener('pointercancel', end, { once: true });
-		});
+		return true;
 	}
 
 	/** Turns the row last used into checkboxes or back into text. In text, only the selected lines change. */

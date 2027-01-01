@@ -206,7 +206,8 @@ export class FakeCalendar {
 			if (old.eventType && old.eventType !== 'default') return error(403, 'eventTypeRestriction');
 			const moving = this.list(calendar).filter((e) => e.id === id || e.recurringEventId === id);
 			this.events.set(calendar, this.list(calendar).filter((e) => !moving.includes(e)));
-			this.list(to).push(...moving.map((e) => this.stamp(e)));
+			this.list(to).push(// The real one drops reminders, as a run of the live checks showed.
+				...moving.map(({ reminders: _, ...e }) => this.stamp(e as Raw)));
 			this.writes.push({ method: 'MOVE', calendar, id, send, body: { to } });
 			mail(old);
 			return ok(this.find(to, id));
@@ -224,9 +225,11 @@ export class FakeCalendar {
 
 	/** New Meet links start out pending, as Google documents. */
 	private meet(url: URL, body: Raw): Raw {
-		const data = body.conferenceData as { createRequest?: object } | undefined;
-		if (!data) return body;
+		const data = body.conferenceData as { createRequest?: object } | null | undefined;
+		if (data === undefined) return body;
 		if (url.searchParams.get('conferenceDataVersion') !== '1') throw new Error('conferenceDataVersion=1 is missing');
+		// Google's documents don't say what null does. The live checks in the plugin's settings test it.
+		if (data === null) return { ...body, hangoutLink: null } as Raw;
 		return data.createRequest ? ({ ...body, conferenceData: { createRequest: { ...data.createRequest, status: { statusCode: 'pending' } } } } as Raw) : body;
 	}
 	finishMeet(calendar: string, id: string) {

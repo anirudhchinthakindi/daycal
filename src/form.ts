@@ -33,7 +33,7 @@ export class EventForm {
 	private location: HTMLInputElement;
 	private editor: ChecklistEditor | null = null;
 	private links: Array<{ name: string; url: string }> = [];
-	private meet = false;
+	private meet: Change['meet'];
 	private added: string[] = [];
 	private removed: string[] = [];
 	private reminders: { useDefault?: boolean; overrides?: Array<{ method?: string; minutes?: number }> } | null = null;
@@ -85,11 +85,11 @@ export class EventForm {
 		this.addRepeat(el);
 		this.addDescription(this.section('Description'), event?.description ?? '');
 		this.addLinks(this.section('Links'));
-		this.addMeeting(this.section('Meeting'));
-
+		const meeting = this.section('Meeting');
 		const place = this.section('Location');
 		this.location = place.createEl('input', { type: 'text', attr: { 'aria-label': 'Location', placeholder: 'Add a place', enterkeyhint: 'done' } });
 		this.location.value = event?.location ?? '';
+		this.addMeeting(meeting);
 
 		this.addGuests(this.section('Guests'));
 		this.addReminders(this.section('Reminders'));
@@ -381,14 +381,11 @@ export class EventForm {
 
 	private addMeeting(el: HTMLElement): void {
 		const { event } = this.input;
-		const now = event && findMeeting(event.conferenceData?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri ?? event.hangoutLink, event.conferenceData?.conferenceSolution?.name, event.location, event.description);
-		if (now) el.createEl('p', { text: now.name });
-		const note = el.createDiv();
+		const data = event?.conferenceData;
+		const given = findMeeting(data?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri ?? event?.hangoutLink, data?.conferenceSolution?.name);
+		const list = el.createDiv();
 		const row = el.createDiv({ cls: 'vault-calendar-in' });
-		const google = this.plus(row, 'Google Meet', () => {
-			this.meet = true;
-			draw();
-		});
+		const google = this.plus(row, 'Google Meet', () => set('add'));
 		this.plus(row, 'Paste link', () =>
 			this.ask(el, [{ label: 'Zoom, Teams or Meet link', type: 'url' }], ([text = '']) => {
 				const url = address(text);
@@ -398,19 +395,34 @@ export class EventForm {
 				this.say(this.location.value === url ? 'The link is in Location.' : 'The link is under Links.');
 			}),
 		);
+		const set = (meet: Change['meet']) => {
+			this.meet = meet;
+			draw();
+		};
 		const draw = () => {
-			const has = !!event?.conferenceData?.entryPoints?.length || !!event?.conferenceData?.createRequest;
+			const has = !!given || !!data?.entryPoints?.length || !!data?.createRequest;
 			google.toggle(!this.meet && !has && !!this.entry?.meet);
-			note.empty();
-			if (!this.meet) return;
-			const line = note.createDiv({ cls: 'vault-calendar-entry' });
-			line.createSpan({ text: 'A Google Meet link will be made when you save.' });
-			this.remover(line, 'Don\'t add Google Meet', () => {
-				this.meet = false;
-				draw();
-			});
+			list.empty();
+			const line = (text: string) => {
+				const l = list.createDiv({ cls: 'vault-calendar-entry' });
+				l.createSpan({ text });
+				return l;
+			};
+			if (this.meet === 'remove') button(line(`${given?.name ?? 'Google Meet'} will be removed when you save.`), { text: 'Keep it' }).addEventListener('click', () => set(undefined));
+			else if (has) this.remover(line(given ? `${given.name}: ${given.url}` : 'Google is making the Meet link.'), `Remove ${given?.name ?? 'Google Meet'}`, () => set('remove'));
+			else if (this.meet) this.remover(line('A Google Meet link will be made when you save.'), 'Don\'t add Google Meet', () => set(undefined));
+			const typed = findMeeting(undefined, undefined, this.location.value);
+			if (typed)
+				this.remover(line(`${typed.name}: ${typed.url}`), `Remove ${typed.name} from Location`, () => {
+					this.location.value = this.location.value.replace(typed.url, '').trim();
+					draw();
+				});
+			const written = !has && !typed && findMeeting(undefined, undefined, undefined, event?.description);
+			if (written) list.createEl('p', { cls: 'vault-calendar-muted', text: `The ${written.name} link is in the description. Edit it there.` });
 		};
 		this.calendar.addEventListener('change', draw);
+		this.location.addEventListener('input', draw);
+		this.redraw.push(draw);
 		draw();
 	}
 
@@ -525,7 +537,7 @@ export class EventForm {
 			...(moved || !event ? { when } : {}),
 			...(recurrence ? { recurrence } : {}),
 			...(this.added.length || this.removed.length ? { guests: { add: this.added, remove: this.removed } } : {}),
-			...(this.meet ? { meet: true } : {}),
+			...(this.meet ? { meet: this.meet } : {}),
 			...(this.calendar.value !== calendarId || !event ? { calendarId: this.calendar.value } : {}),
 		};
 	}

@@ -173,6 +173,25 @@ if (!phone) await check('dragging the bottom edge makes an event longer', async 
   await drag(b.x + 40, b.y + b.height - 2, b.x + 40, b.y + b.height - 2 + h);
   await settle(); is(hours(await one('Early call')), ['04:00', '06:00']);
 });
+if (!phone) await check('dragging the top edge changes the start only, and Cmd or Ctrl+Z puts it back', async () => {
+  const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
+  await drag(b.x + 40, b.y + 3, b.x + 40, b.y + 3 - h);
+  await settle(); is(hours(await one('Early call')), ['03:30', '06:00']);
+  await page.keyboard.press('Control+z'); await settle(); is(hours(await one('Early call')), ['04:00', '06:00']);
+});
+await check('a Google Meet link can be added, seen and removed', async () => {
+  const f = page.locator(area);
+  await reset(); await scrollTo('03:00'); await openEvent('Early call'); await button('Edit').click(); await button('+ Google Meet').click(); await button('Save').click(); await settle();
+  await p(() => { const c = window.net.cal; for (const [k, l] of c.events) for (const e of l) if (e.summary === 'Early call') c.finishMeet(k, e.id); window.app.workspace.getLeavesOfType('vault-calendar')[0].view.refresh(); }); await settle();
+  if (!(await f.locator('.vault-calendar-meeting').count())) { await reset(); await openEvent('Early call'); }
+  is(await f.locator('.vault-calendar-meeting').innerText(), 'meet.google.com/abc-defg-hij'); await shot('meet');
+  await button('Edit').click(); await f.getByText('Google Meet: https://meet.google.com/abc-defg-hij').scrollIntoViewIfNeeded(); await shot('meet-edit');
+  await f.getByLabel('Remove Google Meet').click(); await button('Keep it').click(); await f.getByLabel('Remove Google Meet').click(); await shot('meet-remove');
+  await button('Save').click(); await settle();
+  const e = await one('Early call'); is([e.hangoutLink, e.conferenceData], [undefined, undefined]); is(await f.locator('.vault-calendar-join').count(), 0);
+  await button('Edit').click(); await f.getByRole('textbox', { name: 'Location', exact: true }).fill('Lab https://example.zoom.us/j/9'); await f.getByLabel('Remove Zoom from Location').click();
+  is(await f.getByRole('textbox', { name: 'Location', exact: true }).inputValue(), 'Lab'); await button('Cancel').click(); await answer('Discard').catch(() => {}); await sleep(300); await reset();
+});
 await check('a guest event asks about email, and Don\'t send sends none', async () => {
   const before = await mail();
   await reset(); await scrollTo('19:00'); await openEvent('Group project'); await button('Edit').click();
@@ -241,6 +260,23 @@ await check('offline, nothing can be changed', async () => {
   await p(() => { window.net.offline = false; window.app.workspace.getLeavesOfType('vault-calendar')[0].view.refresh(); }); await settle();
 });
 if (!phone) {
+  await check('calendars can be reordered by dragging and with the arrow keys, and the order is kept', async () => {
+    const names = () => page.locator('.vault-calendar-calendar label').allInnerTexts(); const x = await names();
+    const g = page.locator('.vault-calendar-calendar .vault-calendar-grip'); const from = await g.nth(0).boundingBox(), to = await g.nth(2).boundingBox();
+    await page.mouse.move(from.x + 5, from.y + 5); await page.mouse.down(); await page.mouse.move(to.x + 5, to.y + to.height, { steps: 12 }); await page.mouse.up(); await sleep(300);
+    is(await names(), [x[1], x[2], x[0], ...x.slice(3)], 'dragged');
+    await g.nth(2).focus(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); is(await names(), x, 'keys');
+    await g.nth(0).focus(); await page.keyboard.press('ArrowDown'); await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.build()); await sleep(300); is(await names(), [x[1], x[0], ...x.slice(2)], 'kept');
+    await g.nth(0).focus(); await page.keyboard.press('ArrowDown'); await shot('calendars');
+  });
+  await check('E edits, Delete deletes after asking, J and K turn pages, and ? lists the keys', async () => {
+    await reset(); await scrollTo('03:00'); await openEvent('Early call'); await page.keyboard.press('e'); await page.locator(area).getByLabel('Title', { exact: true }).waitFor(); await reset();
+    await openEvent('Early call'); await page.keyboard.press('Backspace'); await answer('Cancel'); await one('Early call');
+    await page.keyboard.press('Delete'); await sleep(200); await page.keyboard.press('Enter'); await settle(); is((await saved('Early call')).length, 0);
+    const day = () => p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.view.currentStart.getTime() / 864e5);
+    const x = await day(); await page.keyboard.press('j'); const y = await day(); await page.keyboard.press('k'); await sleep(700); is([Math.round(y - x), await day() - x], [1, 0]);
+    await page.keyboard.press('Shift+?'); await page.getByText('Keyboard shortcuts').last().waitFor(); await sleep(200); await shot('keys'); await page.keyboard.press('Escape'); await sleep(200); is(await page.locator('.vault-calendar-keys').count(), 0);
+  });
   await check('C makes an event, but not while typing', async () => {
     await reset(); await page.locator('.vault-calendar-status').click(); await page.keyboard.press('c');
     const t = page.locator(area).getByLabel('Title', { exact: true }); await t.waitFor(); await page.keyboard.type('cat'); is(await t.inputValue(), 'cat'); await reset();

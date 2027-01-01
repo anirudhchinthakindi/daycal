@@ -49,6 +49,8 @@ export interface GoogleEvent {
 	description?: string;
 	location?: string;
 	colorId?: string;
+	transparency?: string;
+	visibility?: string;
 	start?: GoogleTime;
 	end?: GoogleTime;
 	recurringEventId?: string;
@@ -67,7 +69,7 @@ export interface GoogleEvent {
 
 /** The parts of an event the plugin reads, so Google sends nothing more. */
 export const EVENT_FIELDS =
-	'id,etag,status,eventType,locked,guestsCanModify,organizer(self),originalStartTime,iCalUID,summary,description,location,colorId,start,end,recurringEventId,recurrence,hangoutLink,' +
+	'id,etag,status,eventType,locked,guestsCanModify,organizer(self),originalStartTime,iCalUID,summary,description,location,colorId,transparency,visibility,start,end,recurringEventId,recurrence,hangoutLink,' +
 	'attendees(email,displayName,responseStatus,self,resource),' +
 	'conferenceData(conferenceSolution/name,createRequest/status/statusCode,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders';
 
@@ -158,9 +160,20 @@ export function overlaps(e: CalEvent, from: Date, to: Date): boolean {
 	return start < to && (toDate(e.end) > from || start >= from);
 }
 
-const time = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const formats = new Map<string, Intl.DateTimeFormat>();
+/** Same as `toLocaleString`, which makes a formatter on every call. That is too slow for a hundred events per redraw. */
+export function format(d: Date, options: Intl.DateTimeFormatOptions): string {
+	const key = JSON.stringify(options);
+	let f = formats.get(key);
+	if (!f) formats.set(key, (f = new Intl.DateTimeFormat([], options)));
+	return f.format(d);
+}
+/** Call when the device's time zone has changed. */
+export const forgetFormats = () => formats.clear();
+
+const time = (d: Date) => format(d, { hour: 'numeric', minute: '2-digit' });
 const day = (d: Date, now: Date) =>
-	d.toLocaleDateString([], {
+	format(d, {
 		weekday: 'short', month: 'short', day: 'numeric',
 		...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
 	});

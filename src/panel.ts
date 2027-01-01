@@ -50,14 +50,20 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			row.createEl('button', { text: REPLIES[r], attr: { 'aria-pressed': String(e.reply === r) } }).addEventListener('click', () => e.reply !== r && reply(r));
 	} else if (e.reply) el.createEl('p', { cls: 'vault-calendar-muted', text: `Your reply: ${REPLIES[e.reply] ?? e.reply}` });
 
-	if (e.meeting)
+	if (e.meeting) {
+		const { name, url } = e.meeting;
 		el.createEl('a', {
 			cls: 'vault-calendar-join mod-cta',
-			text: `Join ${e.meeting.name}`,
-			href: e.meeting.url,
+			text: `Join ${name}`,
+			href: url,
 			attr: { target: '_blank', rel: 'noopener noreferrer' },
 		});
-	else if (e.meet) el.createEl('p', { cls: 'vault-calendar-muted', text: e.meet === 'pending' ? 'Google is making the Meet link…' : 'Google couldn\'t make a Meet link for this event.' });
+		const row = el.createDiv({ cls: 'vault-calendar-entry vault-calendar-meeting' });
+		row.createSpan({ text: url.replace(/^https:\/\//, '') });
+		const copy = row.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Copy link' } });
+		setIcon(copy, 'copy');
+		copy.addEventListener('click', () => void navigator.clipboard.writeText(url).then(() => new Notice('Link copied.'), () => new Notice('Couldn\'t copy the link.')));
+	} else if (e.meet) el.createEl('p', { cls: 'vault-calendar-muted', text: e.meet === 'pending' ? 'Google is making the Meet link…' : 'Google couldn\'t make a Meet link for this event.' });
 
 	const body = section(el, 'Description');
 	let lines = parseDescription(e.description ?? '');

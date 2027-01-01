@@ -45,7 +45,7 @@ export class EventStore {
 		private app: App,
 		private google: GoogleCalendar,
 	) {
-		this.calendars = (this.read('calendars') as CalendarEntry[] | null) ?? [];
+		this.calendars = this.sorted((this.read('calendars') as CalendarEntry[] | null) ?? []);
 		this.index = (this.read('index') as Index | null) ?? { months: {}, updatedAt: 0 };
 	}
 
@@ -81,6 +81,18 @@ export class EventStore {
 		if (shown) hidden.delete(calendarId);
 		else hidden.add(calendarId);
 		this.app.saveLocalStorage(`${PREFIX}hidden`, [...hidden]);
+		this.onChange();
+	}
+
+	/** Calendars in the person's own order. New ones go last. */
+	private sorted(calendars: CalendarEntry[]): CalendarEntry[] {
+		const order = (this.read('order') as string[] | null) ?? [];
+		const at = (c: CalendarEntry) => (order.indexOf(c.id) + 1 || order.length + 1);
+		return [...calendars].sort((a, b) => at(a) - at(b));
+	}
+	setOrder(ids: string[]): void {
+		this.app.saveLocalStorage(`${PREFIX}order`, ids);
+		this.calendars = this.sorted(this.calendars);
 		this.onChange();
 	}
 
@@ -191,7 +203,7 @@ export class EventStore {
 		try {
 			const calendars = await this.google.calendars();
 			if (generation !== this.generation) return;
-			this.calendars = calendars;
+			this.calendars = this.sorted(calendars);
 			this.save('calendars', calendars);
 			const hidden = this.hidden;
 			const failed: unknown[] = [];
@@ -264,7 +276,7 @@ export class EventStore {
 	clear(): void {
 		this.generation++;
 		for (const key of Object.keys(this.index.months)) this.app.saveLocalStorage(`${PREFIX}m:${key}`, null);
-		for (const key of ['index', 'calendars', 'hidden', 'view']) this.app.saveLocalStorage(PREFIX + key, null);
+		for (const key of ['index', 'calendars', 'hidden', 'order', 'view']) this.app.saveLocalStorage(PREFIX + key, null);
 		this.months.clear();
 		this.applied.clear();
 		this.previews.clear();

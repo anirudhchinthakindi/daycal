@@ -273,7 +273,7 @@ test('Google Meet: asked for once, pending then ready', async () => {
 	const a = app();
 	const id = newEventId();
 	a.cal.trouble = ['after'];
-	const done = await a.editor.create('a', id, { fields: { summary: 'Call' }, when: when('2027-01-06', '12:00', '13:00'), meet: true }, a.ask);
+	const done = await a.editor.create('a', id, { fields: { summary: 'Call' }, when: when('2027-01-06', '12:00', '13:00'), meet: 'add' }, a.ask);
 	assert.equal(done.event?.meeting, undefined);
 	a.cal.finishMeet('a', id);
 	await a.refresh();
@@ -282,6 +282,12 @@ test('Google Meet: asked for once, pending then ready', async () => {
 	await a.editor.change(a.shown()[0] as never, { fields: { summary: 'Call 2' } }, a.ask);
 	await a.refresh();
 	assert.equal(a.shown()[0]?.meeting?.name, 'Google Meet');
+	await a.editor.change(a.shown()[0] as never, { meet: 'remove' }, a.ask);
+	assert.equal(a.cal.find('a', id)?.hangoutLink, undefined);
+	assert.equal(a.cal.find('a', id)?.conferenceData, undefined);
+	await a.refresh();
+	assert.equal(a.shown()[0]?.meeting, undefined);
+	assert.equal(a.shown()[0]?.title, 'Call 2');
 });
 
 test('a refresh that started before a change can\'t bring the old version back', async () => {
@@ -345,7 +351,7 @@ test('the checks for real Google pass on the pretend one and leave nothing behin
 	const results = await liveChecks(x.google, x.editor, ['a', 'b'], () => {});
 	clearInterval(timer);
 	assert.deepEqual(results.filter((r) => r.problem), []);
-	assert.equal(results.length, 16);
+	assert.equal(results.length, 17);
 	assert.deepEqual([...x.cal.seen('a'), ...x.cal.seen('b')], []);
 	assert.equal(x.cal.mail.length, 0);
 });

@@ -199,7 +199,7 @@ export class GoogleCalendar {
 	/** Every change goes through here, so a calendar outside the allowlist can never be written to. */
 	private async write<T>(method: string, calendarId: string, path: string, send: Send, body?: Body, etag?: string, more = ''): Promise<T> {
 		check(calendarId);
-		const url = `/calendars/${encodeURIComponent(calendarId)}/events${path}?sendUpdates=${send}${body?.conferenceData ? '&conferenceDataVersion=1' : ''}${body?.attachments ? '&supportsAttachments=true' : ''}${more}`;
+		const url = `/calendars/${encodeURIComponent(calendarId)}/events${path}?sendUpdates=${send}${body && 'conferenceData' in body ? '&conferenceDataVersion=1' : ''}${body?.attachments ? '&supportsAttachments=true' : ''}${more}`;
 		let unclear = 0;
 		for (let wait = 500; ; wait *= 2) {
 			try {

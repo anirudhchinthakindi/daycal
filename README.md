@@ -15,8 +15,8 @@ The screenshots use invented events, and the days are overfull on purpose to tes
 On a Mac:
 
 - Day, week, month and agenda views in a full tab, with a small month calendar on the left.
-- Every calendar on your Google account in its Google color, each with a checkbox to hide it.
-- Sideways trackpad scrolling to move between days or weeks.
+- Every calendar on your Google account in its Google color, each with a checkbox to hide it. Drag the dots beside a name to reorder the list. Each device keeps its own order.
+- Sideways trackpad scrolling that slides the days along with your fingers. A week can stop on any day, so you can look at Thursday to Wednesday. The month and agenda turn a page at a time.
 - An optional second time zone column.
 
 On an iPhone:
@@ -43,7 +43,7 @@ On both:
 
 ## Editing events
 
-Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its bottom edge to change its length. Times snap to 15 minutes. After a move, a message with an Undo button stays up for 8 seconds.
+Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a move, a message with an Undo button stays up for 8 seconds.
 
 The form has these fields:
 
@@ -51,12 +51,12 @@ The form has these fields:
 - Calendar. You pick it when you create the event, and you can change it later from the form or the event panel.
 - Description, as plain text, a checklist, or both. Drag a checklist item to reorder it.
 - Links
-- A Google Meet link, or a pasted link from Zoom, Teams or anything else
+- A Google Meet link, or a pasted link from Zoom, Teams or anything else. The form shows the link, and the X beside it takes it off the event
 - Location, guests and reminders
 
 Repeating events ask whether to change this event, this and following events, or all of them.
 
-If an event has guests, the plugin asks before it saves. You choose whether Google emails them, and you can cancel.
+If an event has guests, the plugin asks before it saves. You choose whether Google emails them, and you can cancel. Google sends the email, and it can land in spam for someone who hasn't been in touch with you before. It helps if they add you to their contacts.
 
 If someone changed the event somewhere else while you were editing, nothing is saved until you choose a version. Both are shown side by side.
 
@@ -73,11 +73,16 @@ These work on the Mac while the calendar is focused and you aren't typing.
 | Key | Action |
 |---|---|
 | `C` | Create an event |
+| `E` | Edit the open event |
+| `Delete` | Delete the open event, after asking |
+| `⌘Z` | Undo the last move |
 | `T` | Go to today |
-| `D`, `W`, `M` | Day, week or month view |
-| `←`, `→` | Previous or next |
+| `D`, `W`, `M`, `A` | Day, week, month or agenda |
+| `←`, `→` or `K`, `J` | Back or forward |
 | `/` | Search |
+| `⌘Enter` | Save the event form |
 | `Esc` | Close the event panel or search |
+| `?` | Show this list |
 
 ## Set it up
 
@@ -163,7 +168,7 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 ## Known limits
 
 - Being offline is view only.
-- Editing has passed its tests against a fake Google. The checks against real calendars and on a real iPhone come next.
+- Editing is still limited to two spare calendars. On those, the first full run passed 12 of 16 checks. The failures started with a move between calendars, where Google drops the event's reminders. Version 0.3.2 puts them back, and that fix hasn't been run on Google yet.
 - A series split with "this and following" becomes two series in Google, so a later change to all events reaches only one of them.
 - I've used it on one Mac and one iPhone. Windows, Linux, Android and iPad are untested.
 - Google says Personal apps skip the 7-day sign-in expiry that test apps have. The first 8-day check is due on January 9, 2027, so I can't confirm it yet.
@@ -176,8 +181,9 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 | 1 | Sign in on the Mac and connect the iPhone | Done |
 | 2 | Views, search and the event panel | Done |
 | 3 | Create, edit, move and delete events, including repeating events and guests | Built, testing on spare calendars |
-| 4 | Link events to notes | Planned |
+| 4 | Link events to notes, then review the whole design | Planned |
 | 5 | Install in my main vault and use it for a week | Planned |
+| 6 | Submit it to Obsidian's community plugin directory | Planned |
 
 Booking pages, creating Zoom or Teams meetings, offline editing and other calendar services aren't planned.
 
@@ -212,7 +218,8 @@ Phone mode only imitates an iPhone. Touch behavior still has to be checked on a 
 | `src/dialogs.ts` | Questions about repeats, guests and clashes |
 | `src/livecheck.ts` | The checks that run on two real calendars |
 | `src/model.ts` | Dates, descriptions, links and meeting detection |
-| `src/view.ts`, `src/swipe.ts` | Calendar screens and touch gestures |
+| `src/view.ts` | Calendar screens |
+| `src/slide.ts`, `src/swipe.ts` | Sliding the days, page turns and touch gestures |
 | `src/panel.ts` | The event panel |
 | `src/search.ts`, `src/searchpane.ts` | Search |
 | `src/local.ts` | Reads the values from `local.json` at build time |

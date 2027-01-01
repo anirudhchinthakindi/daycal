@@ -22,7 +22,7 @@ export interface Change {
 	recurrence?: string[];
 	guests?: { add: string[]; remove: string[] };
 	reply?: Reply;
-	meet?: boolean;
+	meet?: 'add' | 'remove';
 	calendarId?: string;
 }
 
@@ -110,7 +110,7 @@ export class Editor {
 			...times(when, deviceZone()),
 			...(change.recurrence?.length ? { recurrence: fitUntil(change.recurrence, when.allDay) } : {}),
 			...(added.length ? { attendees: added.map((email) => ({ email })) } : {}),
-			...(change.meet ? meetRequest() : {}),
+			...(change.meet === 'add' ? meetRequest() : {}),
 		}) as Body & { id: string };
 		const draft = fromGoogle(calendarId, body as unknown as GoogleEvent) as CalEvent;
 		return this.run(() => null, [draft], async () => {
@@ -350,10 +350,26 @@ export class Editor {
 		const alter: Alter = (e) => (e.calendarId === from && (e.id === id || e.seriesId === id) ? { ...e, calendarId: to } : e);
 		const name = (c: string) => this.store.calendars.find((x) => x.id === c)?.name ?? 'the other calendar';
 		return this.run(alter, [], async () => {
+			const before = await this.google.get(from, id);
+			const dates = before.recurrence ? (await this.google.exceptions(from, before)).filter((e) => e.status !== 'cancelled') : [];
 			await this.google.move(from, id, to, send);
+			let text = `Moved to ${name(to)}.`;
+			try {
+				// The series goes first, because its dates follow it.
+				for (const e of [before, ...dates]) await this.restore(e, to);
+			} catch {
+				text += ' Its reminders or color may not have moved with it, so check them.';
+			}
 			const event2 = { ...event, calendarId: to, etag: undefined };
-			return { done: { text: `Moved to ${name(to)}.`, event: event2, undo: async () => void (await this.move(event2, id, from, send)) }, keep: [alter, []] };
+			return { done: { text, event: event2, undo: async () => void (await this.move(event2, id, from, send)) }, keep: [alter, []] };
 		});
+	}
+
+	/** Google drops a person's own settings, such as reminders, when an event changes calendars. This puts them back. */
+	private async restore(old: GoogleEvent, calendarId: string): Promise<void> {
+		const now = await this.google.get(calendarId, old.id);
+		const body = Object.fromEntries(OWN.flatMap((k) => (old[k] === undefined || (k === 'reminders' && old.reminders?.useDefault) || settingText(old[k]) === settingText(now[k]) ? [] : [[k, old[k]]])));
+		if (Object.keys(body).length) await this.google.patch(calendarId, old.id, body, now.etag, 'none');
 	}
 
 	// ---- Delete ----
@@ -468,7 +484,7 @@ export class Editor {
 						],
 					}
 				: {}),
-			...(c.meet ? meetRequest() : {}),
+			...(c.meet === 'add' ? meetRequest() : c.meet ? { conferenceData: null } : {}),
 		};
 	}
 
@@ -489,6 +505,11 @@ export class Editor {
 	}
 }
 
+/** Settings that belong to the person, not to the event's guests. */
+const OWN = ['reminders', 'colorId', 'transparency', 'visibility'] as const;
+/** For comparing. Google can send the same reminders in another order. */
+const settingText = (v: GoogleEvent[(typeof OWN)[number]]) =>
+	typeof v === 'object' ? JSON.stringify([!!v.useDefault, (v.overrides ?? []).map((r) => `${r.method} ${r.minutes}`).sort()]) : v;
 const ODD_RULE = 'This event repeats in an unusual way that this plugin can\'t change safely. Choose "This event", or change the series in Google Calendar.';
 const same: Alter = (e) => e;
 const isSame = (a: CalEvent, b: CalEvent) => a.id === b.id && a.calendarId === b.calendarId;
@@ -522,6 +543,7 @@ function preview(c: Change, e: CalEvent): Partial<CalEvent> {
 		...('location' in f ? { location: String(f.location ?? '') } : {}),
 		...(c.when ?? {}),
 		...(c.reply ? { reply: c.reply } : {}),
+		...(c.meet === 'remove' ? { meeting: undefined, meet: undefined } : {}),
 		...(c.guests ? { guests: [...(e.guests ?? []), ...c.guests.add.map((name) => ({ name, status: 'needsAction' }))] } : {}),
 	};
 }

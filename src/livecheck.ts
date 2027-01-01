@@ -42,6 +42,10 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 	const mine = async (calendar: string) => (await google.events(calendar, from, to)).filter((e) => e.title.startsWith(TITLE)).sort((x, y) => +toDate(x.start) - +toDate(y.start));
 	const days = (events: CalEvent[]) => events.map((e) => Math.round((+toDate(dayKey(toDate(e.start))) - +toDate(dayKey(first))) / 86_400_000));
 
+	// Without this, a wrong ID in the build would show up as every check failing.
+	const known = new Set((await google.calendars()).filter((c) => c.canEdit).map((c) => c.id));
+	if (!known.has(a) || !known.has(b)) throw new Error('This copy was built with the wrong ID for one of the test calendars, so nothing was tried.');
+
 	const id = newEventId();
 	const description = 'First line\n- [ ] Box one\n- [x] Box two\n\nLinks\nExample: https://example.com/';
 	const fields = { summary: `${TITLE} 1`, description, location: 'Somewhere', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 15 }] } };
@@ -95,7 +99,7 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 			await whole(a);
 		});
 		await check('Add Google Meet', async () => {
-			await editor.change(await one(a), { meet: true }, ask);
+			await editor.change(await one(a), { meet: 'add' }, ask);
 			for (let i = 0; i < 6 && !meet; i++) {
 				if (i) await new Promise((done) => setTimeout(done, 1500));
 				meet = (await google.get(a, id)).hangoutLink ?? '';
@@ -107,8 +111,16 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 				await editor.change(await one(x), { calendarId: y }, ask);
 				same('Copies left behind', (await mine(x)).length, 0);
 				const e = await whole(y);
+				same('Color', e.colorId, '5');
 				if (meet) same('Meet link', e.hangoutLink, meet);
 			}
+		});
+		// If that stopped halfway, the later checks still need the event where it began.
+		for (const e of await mine(b)) await google.move(b, e.id, a, 'none');
+		await check('Remove Google Meet', async () => {
+			if (!(await google.get(a, id)).hangoutLink) throw new Error('There was no Meet link to remove.');
+			await editor.change(await one(a), { meet: 'remove' }, ask);
+			same('Meet link', (await whole(a)).hangoutLink, undefined);
 		});
 		await check('Change to all day and back', async () => {
 			const e = await one(a);
@@ -124,7 +136,7 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 
 		const series = newEventId();
 		await check('Create an event that repeats 6 times', async () => {
-			await editor.create(a, series, { fields: { summary: `${TITLE} 2` }, when: when(0, 9), recurrence: ['RRULE:FREQ=DAILY;COUNT=6'] }, ask);
+			await editor.create(a, series, { fields: { summary: `${TITLE} 2`, reminders: fields.reminders }, when: when(0, 9), recurrence: ['RRULE:FREQ=DAILY;COUNT=6'] }, ask);
 			same('Days', days(await mine(a)), [0, 1, 2, 3, 4, 5]);
 			same('Time zone', (await google.get(a, series)).start?.timeZone, zone());
 		});
@@ -163,9 +175,13 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 			throw new Error('Google moved it. The plugin could offer this.');
 		});
 		await check('Move a whole series to the other calendar', async () => {
-			const before = (await mine(a)).filter((e) => e.seriesId === series).length;
+			const look = async (calendar: string) => {
+				const list = (await mine(calendar)).filter((e) => e.seriesId === series);
+				return days(list).map((day, i) => [day, list[i]?.location ?? '', list[i]?.reminders ?? []]);
+			};
+			const before = await look(a);
 			await editor.change((await mine(a))[0] as CalEvent, { calendarId: b }, ask);
-			same('Dates moved', (await mine(b)).length, before);
+			same('Dates, places and reminders', await look(b), before);
 			same('Dates left', (await mine(a)).filter((e) => e.seriesId === series).length, 0);
 		});
 	} finally {
