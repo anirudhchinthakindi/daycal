@@ -1,8 +1,9 @@
 import { Notice, setIcon } from 'obsidian';
-import type { App } from 'obsidian';
+import type { App, TFile } from 'obsidian';
 import type { Reply } from './edit';
 import type { CalendarEntry } from './google';
 import { NOTE_VAULTS } from './local';
+import type { Linked } from './notes';
 import { type CalEvent, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from './model';
 
 const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe', needsAction: 'No reply yet' };
@@ -10,6 +11,35 @@ const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not goin
 export const dot = (el: HTMLElement, color: string) => {
 	el.createSpan({ cls: 'vault-calendar-dot', attr: { 'aria-hidden': 'true' } }).style.setProperty('--vault-calendar-color', color);
 };
+
+export type Field = 'title' | 'time' | 'repeat' | 'description' | 'links' | 'meeting' | 'location' | 'guests' | 'reminders';
+/** Where in a field the person pressed. */
+export interface Spot {
+	/** Letters before the press, in the title. */
+	at?: number;
+	/** The line pressed, in the description. */
+	line?: string;
+	/** Adds something new, instead of looking at what is there. */
+	add?: boolean;
+}
+
+/** Pressing anywhere in `el` runs this, except on a link or control inside it, or after selecting text to copy. */
+export function pressable(el: HTMLElement, run: (e: MouseEvent | null) => void, hasControls = false): void {
+	el.addClass('vault-calendar-field');
+	el.addEventListener('click', (e) => {
+		if ((e.target as HTMLElement).closest('a, button, input, select, summary, label')) return;
+		const picked = activeDocument.getSelection();
+		if (!picked?.isCollapsed && el.contains(picked?.anchorNode ?? null)) return;
+		run(e);
+	});
+	if (hasControls) return;
+	el.setAttrs({ role: 'button', tabindex: '0' });
+	el.addEventListener('keydown', (e) => {
+		if (e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault();
+		run(null);
+	});
+}
 
 /** What can be done with the event on show. */
 export interface PanelActions {
@@ -20,14 +50,22 @@ export interface PanelActions {
 	move: (calendarId: string) => void;
 	/** Missing when there is no invitation to answer here. */
 	reply?: (reply: Reply) => void;
-	edit: () => void;
+	edit: (field?: Field, spot?: Spot) => void;
 	remove: () => void;
+	notes: Linked;
+	openNote: (file: TFile) => void;
+	/** Offers to make or link a note. */
+	addNote: (at: MouseEvent) => void;
 }
 
 /** Fills an element with an event. Everything from Google is added as text, and only checked addresses become links. */
 export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: CalendarEntry | undefined, actions: PanelActions): void {
 	const { locked } = actions;
-	el.createEl('p', { cls: 'vault-calendar-when', text: formatWhen(e) });
+	/** Makes part of the panel open the form at the same field. */
+	const opens = (part: HTMLElement, field: Field, hasControls = false) => {
+		if (!locked) pressable(part, () => actions.edit(field), hasControls);
+	};
+	opens(el.createEl('p', { cls: 'vault-calendar-when', text: formatWhen(e) }), 'time');
 	const cal = el.createDiv({ cls: 'vault-calendar-in' });
 	dot(cal, calendar?.color ?? '#616161');
 	if (locked) cal.createSpan({ text: calendar?.name ?? 'Calendar' });
@@ -40,7 +78,7 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 	if (locked) el.createEl('p', { cls: 'vault-calendar-muted vault-calendar-why', text: locked });
 	else {
 		const row = el.createDiv({ cls: 'vault-calendar-actions' });
-		row.createEl('button', { text: 'Edit' }).addEventListener('click', actions.edit);
+		row.createEl('button', { text: 'Edit' }).addEventListener('click', () => actions.edit());
 		row.createEl('button', { text: 'Delete' }).addEventListener('click', actions.remove);
 	}
 	const { reply } = actions;
@@ -59,7 +97,8 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			attr: { target: '_blank', rel: 'noopener noreferrer' },
 		});
 		const row = el.createDiv({ cls: 'vault-calendar-entry vault-calendar-meeting' });
-		row.createSpan({ text: url.replace(/^https:\/\//, '') });
+		const words = row.createSpan({ text: url.replace(/^https:\/\//, '') });
+		opens(words, 'meeting');
 		const copy = row.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Copy link' } });
 		setIcon(copy, 'copy');
 		copy.addEventListener('click', () => void navigator.clipboard.writeText(url).then(() => new Notice('Link copied.'), () => new Notice('Couldn\'t copy the link.')));
@@ -72,7 +111,8 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 	if (block >= 0) lines = lines.slice(0, block);
 	while (lines.length && !lines[lines.length - 1]?.pieces.length) lines.pop();
 	if (lines.length) renderDescription(body, app, lines, locked ? null : actions.tick);
-	else body.createEl('p', { cls: 'vault-calendar-muted', text: 'No description' });
+	else body.createEl('p', { cls: 'vault-calendar-muted', text: locked ? 'No description' : 'Add a description' });
+	if (!locked) pressable(body, (press) => actions.edit('description', { line: (press?.target as HTMLElement | undefined)?.closest<HTMLElement>('.vault-calendar-line')?.innerText }), true);
 
 	const all = findLinks(e.description ?? '');
 	const links = [
@@ -81,18 +121,20 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 	];
 	if (links.length) {
 		const list = section(el, 'Links');
+		opens(list, 'links', true);
 		for (const l of links) addPiece(list.createDiv({ cls: 'vault-calendar-link' }), app, { text: l.name || l.url, href: l.url });
 	}
 
-	const details: Array<[string, string, string]> = [
-		...(e.location && e.location !== e.meeting?.url ? [['map-pin', 'Location', e.location] as [string, string, string]] : []),
-		...(e.seriesId ? [['repeat', 'Repeat', 'Repeating event'] as [string, string, string]] : []),
-		...(e.reminders?.length ? [['bell', 'Reminders', e.reminders.map(formatReminder).join(', ')] as [string, string, string]] : []),
+	const details: Array<[string, string, string, Field]> = [
+		...(e.location && e.location !== e.meeting?.url ? [['map-pin', 'Location', e.location, 'location'] as [string, string, string, Field]] : []),
+		...(e.seriesId ? [['repeat', 'Repeat', 'Repeating event', 'repeat'] as [string, string, string, Field]] : []),
+		...(e.reminders?.length ? [['bell', 'Reminders', e.reminders.map(formatReminder).join(', '), 'reminders'] as [string, string, string, Field]] : []),
 	];
 	if (details.length || e.guests) {
 		const list = section(el, 'Details');
-		for (const [icon, name, text] of details) {
+		for (const [icon, name, text, field] of details) {
 			const row = list.createDiv({ cls: 'vault-calendar-detail' });
+			opens(row, field, field === 'location');
 			setIcon(row.createSpan({ attr: { 'aria-label': name } }), icon);
 			const value = row.createSpan();
 			for (const line of parseDescription(text)) for (const piece of line.pieces) addPiece(value, app, piece);
@@ -101,6 +143,7 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			const box = list.createEl('details', { cls: 'vault-calendar-guests' });
 			box.open = e.guests.length <= 8;
 			box.createEl('summary', { text: `${e.guests.length} guest${e.guests.length === 1 ? '' : 's'}` });
+			opens(box, 'guests', true);
 			for (const g of e.guests) {
 				const row = box.createDiv();
 				row.createSpan({ text: g.name });
@@ -109,25 +152,48 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 		}
 	}
 
-	const note = all.map((l) => notePath(l.url)).find(Boolean);
-	if (note) el.createEl('button', { text: 'Open note' }).addEventListener('click', () => openNote(app, note));
+	const old = all.map((l) => notePath(l.url)).find(Boolean);
+	const notes = [...actions.notes.own, ...actions.notes.series];
+	if (notes.length || old) {
+		const list = section(el, notes.length > 1 ? 'Notes' : 'Note');
+		const add = (name: string, more: string, open: () => void) => {
+			const b = list.createEl('button', { cls: 'vault-calendar-note' });
+			setIcon(b.createSpan(), 'file-text');
+			b.createSpan({ text: name });
+			if (more) b.createSpan({ cls: 'vault-calendar-muted', text: more });
+			b.addEventListener('click', open);
+		};
+		const twins = (f: TFile) => notes.some((n) => n !== f && n.basename === f.basename);
+		for (const f of notes) add(f.basename, twins(f) ? (f.parent?.path ?? '') : actions.notes.series.includes(f) ? 'Every date' : '', () => actions.openNote(f));
+		if (!notes.length && old) add(old.split('/').pop()?.replace(/\.md$/, '') ?? old, '', () => openNote(app, old));
+	}
+
+	const adds = el.createDiv({ cls: 'vault-calendar-adds' });
+	const plus = (name: string, run: (at: MouseEvent) => void) => adds.createEl('button', { text: `+ ${name}`, cls: 'vault-calendar-plus' }).addEventListener('click', run);
+	if (!actions.notes.own.length && !old) plus('Note', actions.addNote);
+	if (!locked) {
+		const missing: Array<[string, Field, boolean]> = [
+			['Link', 'links', !links.length], ['Meeting', 'meeting', !e.meeting && !e.meet], ['Location', 'location', !e.location], ['Guest', 'guests', !e.guests],
+			['Reminder', 'reminders', !e.reminders?.length], ['Repeat', 'repeat', !e.seriesId],
+		];
+		for (const [name, field, show] of missing)
+			if (show) plus(name, () => actions.edit(field, { add: true }));
+	}
 }
 
 /** Without `tick`, the checkboxes only show their state. */
 export function renderDescription(el: HTMLElement, app: App, lines: Line[], tick: ((mark: number, done: boolean) => void) | null): void {
 	for (const line of lines) {
 		const row = el.createDiv({ cls: `vault-calendar-line is-${line.kind}` });
-		let text: HTMLElement = row;
 		if (line.kind === 'todo' || line.kind === 'done') {
 			const { mark } = line;
-			// The whole line can be pressed. Links in it still open.
-			text = row.createEl('label');
-			const box = text.createEl('input', { type: 'checkbox' });
+			// The label only makes the box easier to hit. Pressing the words edits them.
+			const box = row.createEl('label').createEl('input', { type: 'checkbox', attr: { 'aria-label': line.pieces.map((p) => p.text).join('') } });
 			box.checked = line.kind === 'done';
 			box.disabled = !tick || mark === undefined;
 			if (tick && mark !== undefined) box.addEventListener('change', () => tick(mark, box.checked));
 		}
-		const words = text.createSpan();
+		const words = row.createSpan();
 		for (const piece of line.pieces) addPiece(words, app, piece);
 	}
 }

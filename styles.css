@@ -330,11 +330,61 @@ button.vault-calendar-plain {
 .vault-calendar .fc .fc-event .fc-event-main * {
 	pointer-events: none;
 }
+/* Over: paler and grayer, but its calendar can still be told. */
 .vault-calendar .fc .fc-event.is-past {
-	background: color-mix(in srgb, var(--vault-calendar-color, gray) 11%, var(--background-primary));
+	border-left-color: color-mix(in srgb, var(--vault-calendar-color, gray) 45%, var(--background-modifier-border));
+	background: color-mix(in srgb, var(--vault-calendar-color, gray) 7%, var(--background-secondary));
 }
 .vault-calendar .fc .fc-event.is-past .fc-event-main {
 	color: var(--text-muted);
+}
+
+/* The time now: a red line with a dot across today, a faint one across the other days, and the time beside the hours. */
+.vault-calendar .fc .fc-timegrid-now-indicator-container {
+	overflow: visible;
+	pointer-events: none;
+}
+.vault-calendar .fc .fc-timegrid-now-indicator-line {
+	margin-top: -1px;
+	border-width: 2px 0 0;
+}
+.vault-calendar .fc .fc-timegrid-now-indicator-line::before {
+	content: '';
+	position: absolute;
+	top: -6px;
+	left: 0;
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--fc-now-indicator-color);
+}
+.vault-calendar .fc .fc-timegrid-now-indicator-line::after {
+	content: '';
+	position: absolute;
+	top: -1px;
+	left: -300vw;
+	width: 600vw;
+	height: 1px;
+	background: var(--fc-now-indicator-color);
+	opacity: 0.35;
+}
+.vault-calendar .fc .fc-timegrid-now-indicator-arrow {
+	right: 2px;
+	left: auto;
+	margin: 0;
+	padding: 1px 4px;
+	border: 0;
+	border-radius: 4px;
+	transform: translateY(-50%);
+	background: var(--background-primary);
+	color: var(--fc-now-indicator-color);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-semibold);
+	font-variant-numeric: tabular-nums;
+	line-height: 1.3;
+}
+.vault-calendar .fc .fc-timegrid-slot-label-cushion.is-under-now {
+	visibility: hidden;
 }
 .vault-calendar .fc .fc-event.is-unsure {
 	outline: 1px dashed var(--vault-calendar-color);
@@ -376,8 +426,24 @@ button.vault-calendar-plain {
 	white-space: nowrap;
 	overflow: hidden;
 }
+.vault-calendar .fc .fc-daygrid-event .fc-event-main {
+	display: flex;
+}
+/* One line. Words end in dots when they don't fit. In a month the title gives way, and beside other events the time does. */
+.vault-calendar .fc .fc-daygrid-event .vault-calendar-title,
+.vault-calendar .fc .fc-timegrid-event-short .vault-calendar-title,
+.vault-calendar .fc .fc-timegrid-event-short .vault-calendar-time {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .vault-calendar .fc .fc-daygrid-event .vault-calendar-time {
+	flex: none;
 	margin-left: 5px;
+}
+.vault-calendar .fc .fc-timegrid-event-short .vault-calendar-title {
+	flex: none;
+	max-width: 100%;
 }
 .vault-calendar .fc .fc-daygrid-more-link,
 .vault-calendar .fc .fc-timegrid-more-link {
@@ -594,7 +660,7 @@ a.vault-calendar-join {
 	display: block;
 	width: 100%;
 	height: auto;
-	padding: 8px;
+	padding: 8px 0;
 	text-align: left;
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -756,16 +822,20 @@ a.vault-calendar-join {
 .vault-calendar-why {
 	margin: 6px 0 0;
 }
+.vault-calendar-line.is-todo,
+.vault-calendar-line.is-done {
+	display: flex;
+}
 .vault-calendar-line label {
 	display: flex;
-	gap: 8px;
+	flex: none;
+	padding-right: 8px;
+}
+.vault-calendar-line label + span {
 	flex: 1;
 	min-width: 0;
 }
-.vault-calendar-line label > span {
-	min-width: 0;
-}
-.vault-calendar-line.is-done label > span {
+.vault-calendar-line.is-done label + span {
 	color: var(--text-muted);
 	text-decoration: line-through;
 }
@@ -813,6 +883,9 @@ button.vault-calendar-undo {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 8em);
 	gap: 6px;
+}
+.is-all-day .vault-calendar-times {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .is-all-day .vault-calendar-times input[type='time'] {
 	display: none;
@@ -947,6 +1020,14 @@ button.vault-calendar-plus {
 	background: var(--background-primary);
 	border-top: 1px solid var(--background-modifier-border);
 }
+/* Obsidian's sheets are a lighter gray than its pages in the dark. */
+.vault-calendar-sheet .vault-calendar-form-bar {
+	background: var(--modal-background);
+}
+/* As wide as the icon on the next line, so both menus start at the same place. */
+.vault-calendar-form .vault-calendar-in > .vault-calendar-dot {
+	margin-inline: calc((var(--icon-size, 18px) - 9px) / 2);
+}
 /* Obsidian's status bar sits over the bottom right corner on a Mac. */
 .vault-calendar-side .vault-calendar-form-bar {
 	padding-bottom: 34px;
@@ -1013,6 +1094,8 @@ button.vault-calendar-plus {
 .vault-calendar-question.modal button {
 	min-height: 44px;
 }
+.vault-calendar-sheet .vault-calendar-line.is-todo,
+.vault-calendar-sheet .vault-calendar-line.is-done,
 .vault-calendar-sheet .vault-calendar-line label {
 	align-items: center;
 }
@@ -1050,4 +1133,74 @@ button.vault-calendar-plus {
 }
 .is-phone .vault-calendar-choices {
 	flex-direction: column-reverse;
+}
+
+/* ---- Fields that open for editing when pressed ---- */
+
+.vault-calendar-field {
+	border-radius: var(--radius-s);
+	cursor: text;
+}
+@media (hover: hover) and (pointer: fine) {
+	.vault-calendar-field:hover {
+		background: var(--background-modifier-hover);
+		box-shadow: 0 0 0 4px var(--background-modifier-hover);
+	}
+}
+.vault-calendar-field:focus-visible {
+	outline: 2px solid var(--background-modifier-border-focus);
+	outline-offset: 4px;
+}
+.vault-calendar-adds {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin-top: 16px;
+}
+
+/* ---- Notes ---- */
+
+button.vault-calendar-note {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 8px;
+	width: 100%;
+	height: auto;
+	min-height: 32px;
+	padding: 4px 8px;
+	white-space: normal;
+	text-align: left;
+}
+.vault-calendar-note > span {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.vault-calendar-note > span:first-child {
+	display: flex;
+	flex: none;
+}
+.vault-calendar-note .vault-calendar-muted {
+	margin-left: auto;
+}
+.vault-calendar-sheet button.vault-calendar-note {
+	min-height: 44px;
+}
+.vault-calendar-note-link {
+	margin-bottom: 12px;
+}
+.vault-calendar-note-link button {
+	gap: 6px;
+	height: auto;
+	padding: 4px 0;
+	color: var(--text-accent);
+	background: none;
+	box-shadow: none;
+	font-size: var(--font-ui-small);
+}
+.vault-calendar-note-link button span {
+	display: flex;
+}
+.is-mobile .vault-calendar-note-link button {
+	min-height: 44px;
 }

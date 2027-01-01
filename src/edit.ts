@@ -1,4 +1,5 @@
 import { type Body, type GoogleCalendar, GoogleError, newEventId, type Send, timeOf, UnsureError } from './google';
+import { type EventLink, joinId, plannedAt, splitId } from './link';
 import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, setTick, toDate } from './model';
 import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from './repeat';
 import type { Alter, EventStore } from './store';
@@ -96,6 +97,8 @@ export class Editor {
 		private journal: { load: () => unknown; save: (v: unknown) => void },
 		/** Fetches again after a change. */
 		private after: () => void,
+		/** Keeps notes linked when events get a new ID or calendar. Returns a way to undo that. */
+		private relink: (calendarId: string, to: (id: string) => EventLink | null) => Promise<() => Promise<void>> = async () => async () => {},
 	) {}
 
 	// ---- Create ----
@@ -196,6 +199,7 @@ export class Editor {
 		const old = series.recurrence ?? [];
 		const planned = { start: now.originalStartTime ?? now.start } as GoogleEvent;
 		let extra: Body = {};
+		let renamed: ((id: string) => EventLink | null) | null = null;
 		if (change.when || change.recurrence) {
 			let rule = change.recurrence ?? old;
 			let when = whenOf(series);
@@ -225,6 +229,7 @@ export class Editor {
 				recurrence: plain.length ? [...fitUntil(plain, when.allDay), ...skipLine([...new Set(off.map(shift))], zone)] : [],
 			};
 			if (!plain.length) extra.recurrence = null;
+			renamed = plain.length ? (id) => shifted(id, series.id, series.id, calendarId, zone, shift) : (id) => (id === shown.id ? { calendarId, id: series.id } : null);
 		}
 		const { when: _w, recurrence: _r, ...rest } = change;
 		const moved = preview({ ...rest, ...(change.when ? { when: change.when } : {}) }, shown);
@@ -236,13 +241,14 @@ export class Editor {
 		};
 		return this.run(alter, [], async () => {
 			const saved = await this.patch(calendarId, series, (base) => ({ ...this.body(base, rest, zone), ...extra }), send, ask);
+			const back = renamed && (await this.relink(calendarId, renamed));
 			const timeOnly = Object.keys(change).join() === 'when';
 			return {
 				done: {
 					text: timeOnly ? 'Every date moved.' : 'Every date saved.',
 					// The dates of a moved series get new IDs, so there is no single event to keep showing.
 					...(extra.start || extra.recurrence !== undefined ? {} : { event: alter(shown) ?? undefined }),
-					...(timeOnly ? { undo: () => this.putBack(calendarId, saved, { ...times(whenOf(series), zone), recurrence: old }, send) } : {}),
+					...(timeOnly ? { undo: () => this.putBack(calendarId, saved, { ...times(whenOf(series), zone), recurrence: old }, send).then(() => back?.()) } : {}),
 				},
 				keep: [alter, []],
 			};
@@ -315,6 +321,9 @@ export class Editor {
 				throw new Error('The change stopped halfway, so later dates may show twice for now. They will be put right the next time the calendar loads.');
 			}
 			this.journal.save(null);
+			const back = await this.relink(calendarId, (id) =>
+				plain.length ? shifted(id, series.id, newId, calendarId, zone, shift, from) : id === shown.id ? { calendarId, id: newId } : null,
+			);
 			const first = { ...this.local(calendarId, saved), ...(saved.recurrence ? {} : { seriesId: undefined }) };
 			const undo = async () => {
 				await this.run(same, [], async () => {
@@ -323,6 +332,7 @@ export class Editor {
 					await this.google.remove(calendarId, newId, undefined, send);
 					return { done: { text: '' }, keep: [same, []] };
 				});
+				await back();
 			};
 			return {
 				done: { text: 'This and following dates saved.', event: first, ...(Object.keys(change).join() === 'when' && !exceptions.length ? { undo } : {}) },
@@ -353,6 +363,7 @@ export class Editor {
 			const before = await this.google.get(from, id);
 			const dates = before.recurrence ? (await this.google.exceptions(from, before)).filter((e) => e.status !== 'cancelled') : [];
 			await this.google.move(from, id, to, send);
+			await this.relink(from, (x) => (x === id || splitId(x)?.series === id ? { calendarId: to, id: x } : null));
 			let text = `Moved to ${name(to)}.`;
 			try {
 				// The series goes first, because its dates follow it.
@@ -517,6 +528,16 @@ const replace = (old: CalEvent, now: CalEvent): Alter => (e) => (isSame(e, old) 
 const meetRequest = (): Body => ({ conferenceData: { createRequest: { requestId: newEventId(), conferenceSolutionKey: { type: 'hangoutsMeet' } } } });
 const isFirst = (series: GoogleEvent, now: GoogleEvent) => timeOf(now.originalStartTime) <= timeOf(series.start);
 const wallOf = (t: GoogleTime | undefined, zone: string) => t?.date ?? wallTime(new Date(t?.dateTime as string), zone);
+/** The new ID of one date, after its series was moved in time or split. Null if it isn't one of the changed dates. */
+function shifted(id: string, series: string, now: string, calendarId: string, zone: string, shift: (wall: string) => string, from = ''): EventLink | null {
+	const part = splitId(id);
+	if (part?.series !== series) return null;
+	const at = plannedAt(part.at);
+	const wall = typeof at === 'string' ? at : wallTime(at, zone);
+	if (wall < from) return null;
+	const next = shift(wall);
+	return { calendarId, id: joinId(now, next.length === 10 ? next : instant(next, zone)) };
+}
 const wallStart = (e: GoogleEvent) => (e.start?.date ?? e.start?.dateTime) as string;
 const timeLocal = (t?: GoogleTime) => +toDate((t?.date ?? t?.dateTime) as string);
 

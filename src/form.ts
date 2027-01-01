@@ -4,7 +4,7 @@ import { reason } from './dialogs';
 import type { Change, When } from './edit';
 import type { CalendarEntry } from './google';
 import { addDays, addLink, type CalEvent, dayKey, findMeeting, formatReminder, fromPlain, type GoogleEvent, hasFormatting, parseDescription, toDate, toPlain, webUrl } from './model';
-import { renderDescription } from './panel';
+import { type Field, renderDescription, type Spot } from './panel';
 import { monthlyWeekdayText, noRepeat, ordinal, readRepeat, type Repeat, repeatText, writeRepeat } from './repeat';
 
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
@@ -108,8 +108,28 @@ export class EventForm {
 		if (!this.input.event) this.title.focus();
 	}
 
+	/** Puts the cursor in a field. */
+	focus(field: Field, { at, line, add }: Spot = {}): void {
+		if (field === 'title') {
+			this.title.focus();
+			const end = at ?? this.title.value.length;
+			this.title.setSelectionRange(end, end);
+		} else if (field === 'time') this.dates[this.allDay.checked ? 'startDate' : 'startTime'].focus();
+		else if (field === 'location') this.location.focus();
+		else if (field === 'repeat') this.el.querySelector<HTMLElement>('.vault-calendar-repeat-pick')?.focus();
+		else if (field === 'description' && this.editor) this.editor.focus(line);
+		else {
+			const box = this.sections[field];
+			const first = box?.querySelector<HTMLElement>('button, select');
+			if (add && (field === 'links' || field === 'guests')) first?.click();
+			else first?.focus();
+			box?.scrollIntoView({ block: 'nearest' });
+		}
+	}
+
+	private sections: Record<string, HTMLElement> = {};
 	private section(name: string): HTMLElement {
-		const box = this.el.createEl('section');
+		const box = (this.sections[name.toLowerCase()] = this.el.createEl('section'));
 		box.createEl('h3', { text: name });
 		return box;
 	}
@@ -198,7 +218,7 @@ export class EventForm {
 		const oldStart = this.dates.startDate.value;
 		const row = el.createDiv({ cls: 'vault-calendar-in' });
 		setIcon(row.createSpan({ cls: 'vault-calendar-muted', attr: { 'aria-hidden': 'true' } }), 'repeat');
-		const pick = row.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Repeat' } });
+		const pick = row.createEl('select', { cls: 'dropdown vault-calendar-repeat-pick', attr: { 'aria-label': 'Repeat' } });
 		const custom = el.createDiv({ cls: 'vault-calendar-repeat' });
 		const start = () => this.dates.startDate.value || oldStart;
 		const day = () => toDate(start()).getDay();

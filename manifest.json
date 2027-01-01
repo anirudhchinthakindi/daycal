@@ -1,7 +1,7 @@
 {
   "id": "vault-calendar",
-  "name": "Obsidian Calendar",
-  "version": "0.3.2",
+  "name": "DayCal",
+  "version": "0.4.0",
   "minAppVersion": "1.11.4",
   "description": "Google Calendar inside Obsidian: view, search and edit events on Mac and iPhone.",
   "author": "ani",
