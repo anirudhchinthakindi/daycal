@@ -52,17 +52,18 @@ export const choose = <T>(app: App, title: string, fill: string | ((el: HTMLElem
 
 const SCOPES: Record<Scope, string> = { this: 'This event', following: 'This and following events', all: 'All events' };
 
-export const askIn = (app: App): Ask => ({
+/** `about` names the event when it isn't the one on screen, such as when an older change syncs. */
+export const askIn = (app: App, about = ''): Ask => ({
 	scope: (action, choices) =>
-		choose(app, action === 'delete' ? 'Delete repeating event' : 'Change repeating event', '', choices.map((value) => ({ label: SCOPES[value], value }))),
+		choose(app, action === 'delete' ? 'Delete repeating event' : 'Change repeating event', about, choices.map((value) => ({ label: SCOPES[value], value }))),
 	notify: (action) =>
 		choose<Send>(
 			app,
 			{ change: 'Email the guests about this change?', delete: 'Email the guests that this is deleted?', invite: 'Email the guests?', reply: 'Email the organizer your reply?' }[action],
-			action === 'invite' ? 'Without an email, new guests may not know they were added.' : '',
+			[about, action === 'invite' ? 'Without an email, new guests may not know they were added.' : ''].filter(Boolean).join('. '),
 			[{ label: 'Send email', value: 'all' }, { label: 'Don\'t send', value: 'none' }],
 		),
-	warn: async (text, yes) => !!(await choose(app, 'Before you continue', text, [{ label: yes, value: true, style: 'mod-warning' }])),
+	warn: async (text, yes) => !!(await choose(app, 'Before you continue', [about, text].filter(Boolean).join('. '), [{ label: yes, value: true, style: 'mod-warning' }])),
 	conflict: (mine, theirs) =>
 		choose<'mine' | 'theirs'>(
 			app,

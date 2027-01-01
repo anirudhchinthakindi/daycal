@@ -55,6 +55,10 @@ export class EventStore {
 		return () => this.listeners.delete(changed);
 	}
 
+	/** For changes that live outside the store, such as the ones waiting for internet. */
+	changed(): void {
+		this.onChange();
+	}
 	private onChange(): void {
 		for (const changed of this.listeners) changed();
 	}
@@ -116,8 +120,10 @@ export class EventStore {
 	}
 
 	private previewed(events: CalEvent[]): CalEvent[] {
+		if (!this.previews.size) return events;
 		for (const p of this.previews) events = [...events.flatMap((e) => p.alter(e) ?? []), ...p.add];
-		return events;
+		// An event being sent is both in the waiting list and in the change under way.
+		return [...new Map(events.map((e) => [`${e.calendarId}/${e.id}`, e])).values()];
 	}
 
 	/** Shows a change at once. Afterwards it is either kept, with what Google saved, or taken back. */
@@ -168,7 +174,7 @@ export class EventStore {
 	}
 	/** Why an invitation can't be answered here. A guest can answer even when only the organizer can change the event. */
 	lockedReply(e: CalEvent): string {
-		return this.offline ? 'Connect to the internet to change events.' : this.lockedCalendar(e.calendarId);
+		return this.lockedCalendar(e.calendarId);
 	}
 	get offline(): boolean {
 		return !navigator.onLine || this.problem?.kind === 'offline';

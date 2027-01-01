@@ -233,6 +233,8 @@ export class ChecklistEditor {
 
 function grow(t: HTMLTextAreaElement): void {
 	if (!t.isConnected) return;
-	t.style.height = 'auto';
-	t.style.height = `${t.scrollHeight + t.offsetHeight - t.clientHeight}px`;
+	t.addClass('is-measured');
+	const height = t.scrollHeight + t.offsetHeight - t.clientHeight;
+	t.removeClass('is-measured');
+	t.setCssProps({ height: `${height}px` });
 }

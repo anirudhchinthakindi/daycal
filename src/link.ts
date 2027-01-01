@@ -32,8 +32,9 @@ export function sameEvent(a: string, b: string): boolean {
 
 /** A title that is safe as a file name and inside a note. Anyone can send an invitation, so its title can't be trusted to be plain. */
 export const cleanTitle = (title: string) =>
-	title
-		.replace(/[\\/:*?"<>|#^[\]`{}\u0000-\u001f]/g, ' ')
+	Array.from(title, (c) => (c < ' ' ? ' ' : c))
+		.join('')
+		.replace(/[\\/:*?"<>|#^[\]`{}]/g, ' ')
 		.replace(/\s+/g, ' ')
 		.replace(/^[.\s]+/, '')
 		.slice(0, 100)

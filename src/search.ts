@@ -50,7 +50,7 @@ export function matchesEvent(e: CalEvent, query: string[]): boolean {
 		text = fold([e.title, e.location, ...(e.guests ?? []).map((g) => g.name), e.description && plainText(e.description), ...links].join('\n')).text;
 		folded.set(e, text);
 	}
-	return query.every((w) => (text as string).includes(w));
+	return query.every((w) => (text).includes(w));
 }
 
 /** The line outside the title that explains why an event matched. */

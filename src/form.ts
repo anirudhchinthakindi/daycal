@@ -18,6 +18,8 @@ export interface FormInput {
 	/** Missing for a new event. */
 	event?: GoogleEvent;
 	series?: GoogleEvent | null;
+	/** Made from the saved copy, which doesn't hold everything. What it lacks isn't offered. */
+	partly?: boolean;
 }
 
 /** The fields for a new or existing event. Keeps what was typed until it is saved or discarded. */
@@ -82,17 +84,21 @@ export class EventForm {
 		this.calendar.addEventListener('change', paint);
 		paint();
 
-		this.addRepeat(el);
+		if (!input.partly) this.addRepeat(el);
 		this.addDescription(this.section('Description'), event?.description ?? '');
 		this.addLinks(this.section('Links'));
 		const meeting = this.section('Meeting');
 		const place = this.section('Location');
 		this.location = place.createEl('input', { type: 'text', attr: { 'aria-label': 'Location', placeholder: 'Add a place', enterkeyhint: 'done' } });
 		this.location.value = event?.location ?? '';
-		this.addMeeting(meeting);
-
-		this.addGuests(this.section('Guests'));
-		this.addReminders(this.section('Reminders'));
+		if (input.partly) {
+			meeting.remove();
+			el.createEl('p', { cls: 'daycal-muted', text: 'Guests, reminders, repeats and meeting links can be changed once this event has synced.' });
+		} else {
+			this.addMeeting(meeting);
+			this.addGuests(this.section('Guests'));
+			this.addReminders(this.section('Reminders'));
+		}
 
 		this.status = el.createEl('p', { cls: 'daycal-form-status', attr: { role: 'status' } });
 		const bar = el.createDiv({ cls: 'daycal-form-bar' });

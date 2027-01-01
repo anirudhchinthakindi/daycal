@@ -20,7 +20,10 @@ export class GoogleError extends Error {
 
 /** Nobody knows whether Google made the change. */
 export class UnsureError extends Error {
-	constructor() {
+	constructor(
+		/** The internet was the reason. */
+		public offline = false,
+	) {
 		super('Google didn\'t confirm this change. It may or may not have been saved, so check the event before trying again.');
 	}
 }
@@ -61,7 +64,7 @@ interface EventPage {
 	defaultReminders?: Array<{ method?: string; minutes?: number }>;
 }
 
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const sleep = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
 /** Google event IDs may use only 0-9 and a-v; hex fits. Made here so a retried create cannot duplicate. */
 export function newEventId(): string {
@@ -210,7 +213,7 @@ export class GoogleCalendar {
 				if (refused && !e.busy) throw unclear ? new GoogleError(e.status, e.message, true) : e;
 				// A rate limit means nothing was done. Anything else may have reached Google, so one more try settles it.
 				if (!refused) unclear++;
-				if (unclear > 1) throw new UnsureError();
+				if (unclear > 1) throw new UnsureError(!(e instanceof GoogleError));
 				if (wait > 4000) throw e;
 			}
 			await sleep(wait * (1 + Math.random() / 2));
@@ -259,7 +262,7 @@ export const timeOf = (t?: GoogleTime) => Date.parse(t?.dateTime ?? `${t?.date}T
 function holds(there: unknown, wanted: unknown, key = ''): boolean {
 	if (key === 'createRequest') return true;
 	if (wanted === null || wanted === undefined) return there === null || there === undefined;
-	if (key === 'dateTime') return Date.parse(String(there)) === Date.parse(String(wanted));
+	if (key === 'dateTime') return Date.parse(there as string) === Date.parse(wanted as string);
 	if (Array.isArray(wanted)) return wanted.length === ((there as unknown[] | undefined)?.length ?? 0) && wanted.every((w, i) => holds((there as unknown[])[i], w));
 	if (typeof wanted === 'object') return Object.entries(wanted).every(([k, w]) => holds((there as Body | undefined)?.[k], w, k));
 	return wanted === '' || wanted === false ? (there ?? wanted) === wanted : there === wanted;

@@ -1,5 +1,6 @@
 import { NOTE_VAULTS } from './local';
 
+export const NO_TITLE = '(No title)';
 export interface Guest {
 	name: string;
 	status: string;
@@ -102,7 +103,7 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 	return {
 		id: e.id,
 		calendarId,
-		title: e.summary?.trim() || '(No title)',
+		title: e.summary?.trim() || NO_TITLE,
 		start,
 		end: e.end?.date ?? e.end?.dateTime ?? start,
 		allDay,

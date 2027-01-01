@@ -3,7 +3,8 @@
   "name": "DayCal",
   "version": "0.5.0",
   "minAppVersion": "1.11.4",
-  "description": "Google Calendar inside Obsidian: view, search and edit events on Mac and iPhone.",
+  "description": "View, search and edit your Google Calendar events on desktop and mobile, and make notes from them.",
   "author": "ani",
+  "authorUrl": "https://github.com/anirudhchinthakindi",
   "isDesktopOnly": false
 }

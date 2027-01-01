@@ -101,7 +101,7 @@ export async function liveChecks(google: GoogleCalendar, editor: Editor, [a, b]:
 		await check('Add Google Meet', async () => {
 			await editor.change(await one(a), { meet: 'add' }, ask);
 			for (let i = 0; i < 6 && !meet; i++) {
-				if (i) await new Promise((done) => setTimeout(done, 1500));
+				if (i) await new Promise((done) => window.setTimeout(done, 1500));
 				meet = (await google.get(a, id)).hangoutLink ?? '';
 			}
 			if (!meet) throw new Error('No Meet link after 8 seconds.');

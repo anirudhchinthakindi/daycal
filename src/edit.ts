@@ -1,6 +1,6 @@
 import { type Body, type GoogleCalendar, GoogleError, newEventId, type Send, timeOf, UnsureError } from './google';
 import { type EventLink, joinId, plannedAt, splitId } from './link';
-import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, setTick, toDate } from './model';
+import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from './model';
 import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from './repeat';
 import type { Alter, EventStore } from './store';
 
@@ -80,6 +80,21 @@ const sameAsShown = (shown: CalEvent, now: CalEvent | null) =>
 	!!now && shown.title === now.title && (shown.description ?? '') === (now.description ?? '') && (shown.location ?? '') === (now.location ?? '') &&
 	shown.allDay === now.allDay && +toDate(shown.start) === +toDate(now.start) && +toDate(shown.end) === +toDate(now.end);
 
+const newBody = (id: string, change: Change) => {
+	const when = change.when as When;
+	const added = change.guests?.add ?? [];
+	return nullless({
+		id,
+		...change.fields,
+		...times(when, deviceZone()),
+		...(change.recurrence?.length ? { recurrence: fitUntil(change.recurrence, when.allDay) } : {}),
+		...(added.length ? { attendees: added.map((email) => ({ email })) } : {}),
+		...(change.meet === 'add' ? meetRequest() : {}),
+	}) as Body & { id: string };
+};
+/** A new event as it looks before Google has it. */
+export const draftOf = (calendarId: string, id: string, change: Change) => fromGoogle(calendarId, newBody(id, change)) as CalEvent;
+
 /** A clock time on a date in a zone, as an instant. */
 export function instant(wall: string, zone: string): Date {
 	const guess = new Date(`${wall}Z`);
@@ -104,18 +119,9 @@ export class Editor {
 	// ---- Create ----
 
 	async create(calendarId: string, id: string, change: Change, ask: Ask): Promise<Done> {
-		const when = change.when as When;
-		const added = change.guests?.add ?? [];
-		const send = added.length ? await this.answer(ask.notify('invite')) : 'none';
-		const body = nullless({
-			id,
-			...change.fields,
-			...times(when, deviceZone()),
-			...(change.recurrence?.length ? { recurrence: fitUntil(change.recurrence, when.allDay) } : {}),
-			...(added.length ? { attendees: added.map((email) => ({ email })) } : {}),
-			...(change.meet === 'add' ? meetRequest() : {}),
-		}) as Body & { id: string };
-		const draft = fromGoogle(calendarId, body as unknown as GoogleEvent) as CalEvent;
+		const send = change.guests?.add.length ? await this.answer(ask.notify('invite')) : 'none';
+		const body = newBody(id, change);
+		const draft = fromGoogle(calendarId, body) as CalEvent;
 		return this.run(() => null, [draft], async () => {
 			const saved = await this.google.insert(calendarId, body, send);
 			const event = this.local(calendarId, saved);
@@ -167,7 +173,7 @@ export class Editor {
 			return edits ? { text: `${done.text} ${moved.text}`, event: moved.event } : moved;
 		} catch (e) {
 			if (!edits) throw e;
-			throw new Error(`Your other changes were saved, but the event is still in its old calendar. ${e instanceof Error ? e.message : String(e)}`);
+			throw new Error(`Your other changes were saved, but the event is still in its old calendar. ${e instanceof Error ? e.message : String(e)}`, { cause: e });
 		}
 	}
 
@@ -452,12 +458,15 @@ export class Editor {
 			this.after();
 			throw new Error('This event was deleted somewhere else, so it can\'t be changed.');
 		}
-		if (now.etag !== shown.etag && !sameAsShown(shown, this.local(shown.calendarId, now))) await this.settle({ ...shown, ...preview(change, shown) }, now, shown.calendarId, ask);
+		const mine = { ...shown, ...preview(change, shown) };
+		const there = this.local(shown.calendarId, now);
+		// If Google already has what was wanted, an earlier try of this change got through.
+		if (now.etag !== shown.etag && !sameAsShown(shown, there) && !sameAsShown(mine, there)) await this.settle(mine, now, shown.calendarId, ask);
 		return now;
 	}
 
 	private async settle(mine: CalEvent, theirs: GoogleEvent, calendarId: string, ask: Ask): Promise<void> {
-		if ((await ask.conflict(mine, this.local(calendarId, theirs))) === 'mine') return;
+		if ((await this.answer(ask.conflict(mine, this.local(calendarId, theirs)))) === 'mine') return;
 		this.after();
 		throw Object.assign(new Cancelled(), { theirs: true });
 	}
@@ -472,7 +481,7 @@ export class Editor {
 				if (!(e instanceof GoogleError) || e.status !== 412 || tries > 3) throw e;
 				const now = await this.google.get(calendarId, base.id);
 				if (now.status === 'cancelled') throw new Error('This event was deleted somewhere else, so it can\'t be changed.');
-				if (!looksSame(base, now)) await this.settle(this.local(calendarId, { ...base, ...nullless(body) } as GoogleEvent), now, calendarId, ask);
+				if (!looksSame(base, now)) await this.settle(this.local(calendarId, { ...base, ...nullless(body) }), now, calendarId, ask);
 				base = now;
 			}
 		}
@@ -510,7 +519,7 @@ export class Editor {
 	}
 
 	/** Shows a change, runs it, then keeps what Google saved or puts everything back. */
-	private async run(alter: Alter | (() => null), add: CalEvent[], action: () => Promise<{ done: Done; keep: [Alter, CalEvent[]] }>, shownAs: Alter = alter as Alter): Promise<Done> {
+	private async run(alter: Alter | (() => null), add: CalEvent[], action: () => Promise<{ done: Done; keep: [Alter, CalEvent[]] }>, shownAs: Alter = alter): Promise<Done> {
 		const shown = this.store.preview(shownAs, add);
 		try {
 			const { done, keep } = await action();
@@ -571,13 +580,15 @@ function slide(e: CalEvent, by: number, span: number, allDay: boolean): Pick<Cal
 	return { start: text(start), end: text(new Date(+start + span)), allDay };
 }
 
+const textOf = (v: unknown) => (typeof v === 'string' ? v : '');
+
 /** How a change looks on screen before Google answers. */
-function preview(c: Change, e: CalEvent): Partial<CalEvent> {
+export function preview(c: Change, e: CalEvent): Partial<CalEvent> {
 	const f = c.fields ?? {};
 	return {
-		...('summary' in f ? { title: String(f.summary ?? '').trim() || '(No title)' } : {}),
-		...('description' in f ? { description: String(f.description ?? '') } : {}),
-		...('location' in f ? { location: String(f.location ?? '') } : {}),
+		...('summary' in f ? { title: textOf(f.summary).trim() || NO_TITLE } : {}),
+		...('description' in f ? { description: textOf(f.description) } : {}),
+		...('location' in f ? { location: textOf(f.location) } : {}),
 		...(c.when ?? {}),
 		...(c.reply ? { reply: c.reply } : {}),
 		...(c.meet === 'remove' ? { meeting: undefined, meet: undefined } : {}),

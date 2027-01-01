@@ -7,13 +7,14 @@ import timeGridPlugin from '@fullcalendar/timegrid';
 import { ItemView, Modal, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { button as plainButton, dragRow } from './checklist';
 import { askIn, choose, reason } from './dialogs';
+import type { Waiting } from './changes';
 import { Cancelled, type Change, copiedFields, type Done, type When } from './edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
 import { GoogleError, newEventId } from './google';
 import { describe } from './store';
 import { type EventLink, sameEvent } from './link';
 import type DayCal from './main';
-import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, toDate } from './model';
+import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from './model';
 import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { SearchPane } from './searchpane';
 import { Slider } from './slide';
@@ -78,7 +79,7 @@ const sliding: typeof timeGridPlugin = {
 				},
 			]),
 		),
-	} as typeof timeGridPlugin.views,
+	},
 };
 
 /** The event behind each element on the grid. */
@@ -301,7 +302,7 @@ export class CalendarView extends ItemView {
 		grid.addEventListener('contextmenu', (e) => {
 			e.preventDefault();
 			// On a touch screen this comes from a long-press, which has its own way in.
-			if ((e as PointerEvent).pointerType === 'touch') return;
+			if ((e).pointerType === 'touch') return;
 			const event = (e.target as HTMLElement).closest<HTMLElement>('.fc-event');
 			if (event) return this.eventMenu(event);
 			const spot = this.spotAt(e.clientX, e.clientY);
@@ -537,9 +538,16 @@ export class CalendarView extends ItemView {
 		const when = at
 			? `Updated ${dayKey(at) === dayKey(new Date()) ? '' : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, `}${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
 			: '';
+		const { waiting } = this.changes;
+		const stuck = waiting.filter((w) => w.problem).length;
+		const queue = !waiting.length ? '' : stuck ? `${stuck === 1 ? '1 change needs' : `${stuck} changes need`} your attention` : `${waiting.length === 1 ? '1 change' : `${waiting.length} changes`} waiting to sync`;
 		const text = store.problem ? `${store.problem.text} ${when && `${when}.`}`.trim() : store.loading && !at ? 'Loading your calendar…' : when;
-		el.toggleClass('is-problem', !!store.problem);
-		if (el.textContent !== text) el.setText(text);
+		el.toggleClass('is-problem', !!store.problem || !!stuck);
+		const signature = `${text}|${queue}`;
+		if (el.dataset.shown === signature) return;
+		el.dataset.shown = signature;
+		el.setText(text);
+		if (queue) plainButton(el, { text: queue, cls: 'daycal-waiting' }).addEventListener('click', () => new WaitingModal(this.plugin).open());
 	}
 
 	private showSignedOut(): void {
@@ -680,6 +688,9 @@ export class CalendarView extends ItemView {
 	get store() {
 		return this.plugin.store;
 	}
+	private get changes() {
+		return this.plugin.changes;
+	}
 
 	// ---- Changing events ----
 
@@ -727,7 +738,7 @@ export class CalendarView extends ItemView {
 
 	private async change(e: CalEvent, change: Change): Promise<void> {
 		const open = this.isOpen(e);
-		const done = await this.act(() => this.plugin.editor.change(this.latest(e), change, askIn(this.app)));
+		const done = await this.act(() => this.changes.change(this.latest(e), change, askIn(this.app)));
 		if (!open || this.form || !this.isOpen(e)) return;
 		if (done) this.follow(done);
 		// The calendar list goes back to the calendar the event is still in.
@@ -772,8 +783,9 @@ export class CalendarView extends ItemView {
 
 	private async remove(e: CalEvent): Promise<void> {
 		// For a repeating event, choosing which dates is the check.
-		if (!e.seriesId && !(await choose(this.app, 'Delete this event?', `${e.title}, ${formatWhen(e)}`, [{ label: 'Delete', value: true, style: 'mod-warning' }]))) return;
-		if ((await this.act(() => this.plugin.editor.remove(this.latest(e), askIn(this.app)))) && this.isOpen(e)) this.forget();
+		const repeats = !!e.seriesId && this.changes.of(e)?.kind !== 'create';
+		if ((!repeats || this.store.offline) && !(await choose(this.app, repeats ? 'Delete this date only?' : 'Delete this event?', `${e.title}, ${formatWhen(e)}`, [{ label: 'Delete', value: true, style: 'mod-warning' }]))) return;
+		if ((await this.act(() => this.changes.remove(this.latest(e), askIn(this.app)))) && this.isOpen(e)) this.forget();
 	}
 
 	// ---- Cut, copy and paste ----
@@ -857,9 +869,9 @@ export class CalendarView extends ItemView {
 		if (!into) return void new Notice('There is no calendar here that this plugin can change yet.');
 		const id = newEventId();
 		await this.act(async () => {
-			const saved = await this.plugin.editor.create(into, id, { fields: copiedFields(e, await loading), when }, askIn(this.app));
+			const saved = await this.changes.create(into, id, { fields: copiedFields(e, await loading), when }, askIn(this.app));
 			const text = `${done}${e.guests?.length ? ' without its guests' : ''}${into === e.calendarId ? '' : ` in ${this.store.calendars.find((c) => c.id === into)?.name}`}.`;
-			return { ...saved, text, undo: () => this.plugin.editor.uncreate(saved.event as CalEvent) };
+			return { ...saved, text, undo: () => this.changes.uncreate(saved.event as CalEvent) };
 		});
 	}
 
@@ -882,11 +894,9 @@ export class CalendarView extends ItemView {
 		const { store } = this;
 		const stop = !this.plugin.auth.login
 			? 'Connect Google Calendar first.'
-			: store.offline
-				? 'Connect to the internet to create events.'
-				: store.open.length
-					? ''
-					: 'There is no calendar here that this plugin can change yet.';
+			: store.open.length
+				? ''
+				: 'There is no calendar here that this plugin can change yet.';
 		if (stop) new Notice(stop);
 		if (stop || !(await this.leave())) {
 			if (!this.form) this.calendar?.unselect();
@@ -898,9 +908,7 @@ export class CalendarView extends ItemView {
 		const id = newEventId();
 		this.openForm({ calendarId, when: when ?? nextHour(this.near()) }, async (change) => {
 			const into = change.calendarId as string;
-			const locked = store.offline && 'Connect to the internet to create events.';
-			if (locked) throw new Error(locked);
-			const done = await this.plugin.inTurn(() => this.plugin.editor.create(into, id, change, askIn(this.app)));
+			const done = await this.plugin.inTurn(() => this.changes.create(into, id, change, askIn(this.app)));
 			this.app.saveLocalStorage(SAVED_CALENDAR, into);
 			return done;
 		});
@@ -924,12 +932,15 @@ export class CalendarView extends ItemView {
 	}
 
 	private async edit(e: CalEvent, field?: Field, spot?: Spot): Promise<void> {
+		// Without internet, or with changes still on this device, the saved copy is the newest there is.
+		if (this.store.offline || this.changes.of(e)) return this.editSaved(e, field, spot);
 		let full: Full;
 		try {
 			const { now, loading } = this.fetchFull(e);
 			// Without waiting when possible. An iPhone may only open its keyboard during the press itself.
 			full = now ?? (await loading);
 		} catch (error) {
+			if (describe(error).kind === 'offline') return this.editSaved(e, field, spot);
 			new Notice(`Couldn't open this event for editing. ${error instanceof Error ? error.message : String(error)}`);
 			return;
 		}
@@ -942,11 +953,21 @@ export class CalendarView extends ItemView {
 			return;
 		}
 		if (!this.isOpen(e) || this.form) return;
+		this.editIn({ calendarId: e.calendarId, when: whenOf(shown), event, series }, shown, field, spot);
+	}
+
+	private editSaved(e: CalEvent, field?: Field, spot?: Spot): void {
+		const now = this.latest(e);
+		if (!this.isOpen(e) || this.form) return;
+		this.editIn({ calendarId: now.calendarId, when: whenOf(now), event: { id: now.id, summary: now.title === NO_TITLE ? '' : now.title, description: now.description, location: now.location }, partly: true }, now, field, spot);
+	}
+
+	private editIn(input: FormInput, shown: CalEvent, field?: Field, spot?: Spot): void {
 		this.selected = shown;
-		const form = this.openForm({ calendarId: e.calendarId, when: whenOf(shown), event, series }, async (change) => {
+		const form = this.openForm(input, async (change) => {
 			const locked = this.store.locked(shown);
 			if (locked) throw new Error(locked);
-			return this.plugin.inTurn(() => this.plugin.editor.change(shown, change, askIn(this.app)));
+			return this.plugin.inTurn(() => this.changes.change(shown, change, askIn(this.app)));
 		});
 		if (field) form.focus(field, spot);
 	}
@@ -1119,7 +1140,7 @@ export class CalendarView extends ItemView {
 		const scroll = this.els.side.scrollTop;
 		this.selected = e;
 		this.panel = this.panelKey(e);
-		if (!this.store.locked(e)) this.fetchFull(e);
+		if (!this.store.locked(e) && !this.store.offline && !this.changes.of(e)) this.fetchFull(e);
 		if (!same) this.update();
 		const back = this.fromSearch && this.search ? () => this.backToResults() : null;
 		if (this.phone) {
@@ -1151,7 +1172,7 @@ export class CalendarView extends ItemView {
 		renderEvent(el, this.app, e, this.entry(e), {
 			locked: store.locked(e),
 			calendars: store.open,
-			tick: (mark, done) => void this.act(() => this.plugin.editor.tick(this.latest(e), mark, done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e))),
+			tick: (mark, done) => void this.act(() => this.changes.tick(this.latest(e), mark, done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e))),
 			move: (calendarId) => void this.change(e, { calendarId }),
 			...(store.lockedReply(e) ? {} : { reply: (reply) => void this.change(e, { reply }) }),
 			edit: (field, spot) => void this.edit(e, field, spot),
@@ -1268,6 +1289,48 @@ class EventSheet extends Modal {
 	onClose(): void {
 		this.contentEl.empty();
 		this.closed();
+	}
+}
+
+/** Changes that haven't reached Google yet. */
+class WaitingModal extends Modal {
+	private stop = () => {};
+	constructor(private plugin: DayCal) {
+		super(plugin.app);
+		this.modalEl.addClass('daycal-question');
+		this.setTitle('Waiting to sync');
+	}
+
+	onOpen(): void {
+		const draw = () => {
+			const { changes } = this.plugin;
+			const el = this.contentEl;
+			el.empty();
+			if (!changes.waiting.length) return void el.createEl('p', { text: 'Everything is synced.' });
+			el.createEl('p', { cls: 'daycal-muted', text: 'These changes are saved on this device only. They sync while Obsidian is open and there\'s internet.' });
+			for (const w of changes.waiting) {
+				const e = changes.look(w);
+				const row = el.createDiv({ cls: 'daycal-queued' });
+				row.createDiv({ cls: 'is-bold', text: e.title });
+				row.createDiv({ cls: 'daycal-muted', text: `${{ create: 'New event', change: 'Changed', remove: 'Deleted' }[w.kind]}. ${formatWhen(e)}` });
+				if (w.problem) row.createDiv({ text: w.problem });
+				const bar = row.createDiv({ cls: 'daycal-choices' });
+				if (w.problem) bar.createEl('button', { text: 'Try again' }).addEventListener('click', () => void this.plugin.sync(w));
+				bar.createEl('button', { text: 'Discard change' }).addEventListener('click', () => void this.discard(w, e));
+			}
+		};
+		draw();
+		this.stop = this.plugin.store.listen(draw);
+	}
+
+	private async discard(w: Waiting, e: CalEvent): Promise<void> {
+		if (await choose(this.app, 'Discard this change?', `${e.title} goes back to how it is in Google Calendar.${w.kind === 'create' ? ' This new event will be gone.' : ''}`, [{ label: 'Discard change', value: true, style: 'mod-warning' }], 'Keep it'))
+			await this.plugin.inTurn(async () => this.plugin.changes.discard(w));
+	}
+
+	onClose(): void {
+		this.stop();
+		this.contentEl.empty();
 	}
 }
 

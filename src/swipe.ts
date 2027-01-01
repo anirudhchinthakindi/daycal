@@ -1,19 +1,18 @@
 const LOCK_PX = 10;
 const HOLD_MS = 350;
-const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 function placeAt(pane: HTMLElement, x: number): void {
-	pane.style.transition = 'none';
-	pane.style.transform = x ? `translateX(${x}px)` : '';
+	pane.removeClass('is-settling');
+	pane.setCssProps({ transform: x ? `translateX(${x}px)` : '' });
 }
 
-function settleFrom(pane: HTMLElement, x: number): void {
+function settleFrom(pane: HTMLElement, x: number, to = 0): void {
 	placeAt(pane, x);
 	if (!x) return;
 	if (matchMedia('(prefers-reduced-motion: reduce)').matches) return placeAt(pane, 0);
 	void pane.offsetWidth;
-	pane.style.transition = `transform 260ms ${EASE}`;
-	pane.style.transform = 'translateX(0)';
+	pane.addClass('is-settling');
+	pane.setCssProps({ transform: `translateX(${to}px)` });
 }
 
 /**
@@ -47,8 +46,8 @@ export function onPinch(area: HTMLElement, start: () => void, change: (scale: nu
 			// Fingers that land side by side have almost no height between them, so small moves count against at least 80 px.
 			const scale = 1 + (spread(e.touches) - from) / Math.max(from, 80);
 			const center = ((e.touches[0] as Touch).clientY + (e.touches[1] as Touch).clientY) / 2;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() => change(scale, center));
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(() => change(scale, center));
 		},
 		{ passive: false },
 	);

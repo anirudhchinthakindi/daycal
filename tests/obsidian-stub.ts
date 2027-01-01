@@ -1,3 +1,4 @@
+(globalThis as { window?: unknown }).window ??= globalThis;
 type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string; contentType?: string };
 type Res = { status: number; text: string };
 let impl: (r: Req) => Promise<Res>;

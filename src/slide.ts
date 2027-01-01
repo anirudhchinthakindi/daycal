@@ -55,7 +55,7 @@ export class Slider {
 	}
 
 	stop(): void {
-		cancelAnimationFrame(this.frame);
+		window.cancelAnimationFrame(this.frame);
 		window.clearTimeout(this.pause);
 		this.frame = 0;
 	}
@@ -141,9 +141,9 @@ export class Slider {
 				return this.place(this.rest);
 			}
 			this.place(this.rest + left);
-			this.frame = requestAnimationFrame(step);
+			this.frame = window.requestAnimationFrame(step);
 		};
-		this.frame = requestAnimationFrame(step);
+		this.frame = window.requestAnimationFrame(step);
 	}
 
 	/** Moves by whole days. False when that is too far to slide, or this view doesn't. */
@@ -174,7 +174,7 @@ export class Slider {
 		e.preventDefault();
 		// An event being dragged has measured where the days are.
 		if (this.grid.querySelector('.fc-event-dragging, .fc-event-resizing, .fc-event-mirror')) return;
-		cancelAnimationFrame(this.frame);
+		window.cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		let to = this.x + dx;
 		const room = (this.spare - 1) * this.day;

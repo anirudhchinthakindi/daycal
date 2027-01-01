@@ -94,8 +94,7 @@ export function bubble(host: HTMLElement, at: DOMRect, label: string, actions: A
 	// A tall event can fill the screen. Then the menu sits on it, near the top.
 	const top = above >= GAP ? above : at.bottom - box.top + GAP + h < box.height ? at.bottom - box.top + GAP : GAP;
 	const left = Math.min(box.width - w - GAP, Math.max(GAP, at.left - box.left + at.width / 2 - w / 2));
-	el.style.top = `${top}px`;
-	el.style.left = `${left}px`;
+	el.setCssProps({ top: `${top}px`, left: `${left}px` });
 	activeDocument.addEventListener('pointerdown', outside, true);
 	host.addEventListener('scroll', close, true);
 	return close;

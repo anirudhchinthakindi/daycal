@@ -1,11 +1,14 @@
 import { debounce, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
+import { Changes, type Waiting } from './changes';
+import { askIn, choose } from './dialogs';
 import { Editor } from './edit';
 import { type CalendarEntry, GoogleCalendar } from './google';
 import type { EventLink } from './link';
 import { liveChecks, type Result } from './livecheck';
 import { TEST_CALENDARS } from './local';
+import { formatWhen } from './model';
 import { EventNotes } from './notes';
 import { EventStore } from './store';
 import { CalendarView, ICON, VIEW_TYPE } from './view';
@@ -23,6 +26,9 @@ interface Settings {
 
 /** Notes a "this and following" change while it's being made, in case the app is closed halfway. */
 const SPLIT = 'daycal:split';
+/** Changes made without internet. Kept on this device only. */
+const QUEUE = 'daycal:queue';
+const SYNC_MS = 60_000;
 const CODE_VISIBLE_MS = 60_000;
 
 export default class DayCal extends Plugin {
@@ -30,6 +36,7 @@ export default class DayCal extends Plugin {
 	google!: GoogleCalendar;
 	store!: EventStore;
 	editor!: Editor;
+	changes!: Changes;
 	notes!: EventNotes;
 	settings: Settings = { weekStart: 1, secondZone: '', noteFolder: 'Library/Event Notes', noteTemplate: '' };
 
@@ -41,10 +48,14 @@ export default class DayCal extends Plugin {
 		this.editor = new Editor(
 			this.google,
 			this.store,
-			{ load: () => this.app.loadLocalStorage(SPLIT), save: (v) => this.app.saveLocalStorage(SPLIT, v) },
+			{ load: (): unknown => this.app.loadLocalStorage(SPLIT), save: (v) => this.app.saveLocalStorage(SPLIT, v) },
 			() => this.views().forEach((v) => v.refresh()),
 			(calendarId, to) => this.notes.relink(calendarId, to),
 		);
+		this.changes = new Changes(this.editor, this.google, this.store, {
+			load: (): unknown => this.app.loadLocalStorage(QUEUE),
+			save: (v) => this.app.saveLocalStorage(QUEUE, v),
+		});
 		// Only these preferences are kept in the vault.
 		const saved = (await this.loadData()) as Partial<Settings> | null;
 		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
@@ -65,6 +76,11 @@ export default class DayCal extends Plugin {
 				return !!link;
 			},
 		});
+		const sync = () => void this.sync();
+		this.app.workspace.onLayoutReady(sync);
+		this.registerDomEvent(window, 'online', sync);
+		this.registerDomEvent(activeDocument, 'visibilitychange', sync);
+		this.registerInterval(window.setInterval(sync, SYNC_MS));
 		const { metadataCache, vault, workspace } = this.app;
 		const draw = debounce(() => {
 			this.notes.showLinks((link) => void this.openEvent(link));
@@ -89,6 +105,15 @@ export default class DayCal extends Plugin {
 		const next = this.line.then(action);
 		this.line = next.catch(() => {});
 		return next;
+	}
+
+	/** Sends the changes that were made without internet. Runs every minute and when the connection comes back. */
+	async sync(only?: Waiting): Promise<void> {
+		const { changes } = this;
+		const due = () => this.auth.login && navigator.onLine && activeDocument.visibilityState === 'visible' && (only || changes.waiting.some((w) => !w.problem));
+		if (!due()) return;
+		const sent = await this.inTurn(async () => (due() ? changes.send((e) => askIn(this.app, `${e.title}, ${formatWhen(e)}`), only) : 0));
+		if (sent) new Notice(sent === 1 ? '1 change synced.' : `${sent} changes synced.`);
 	}
 
 	private views(): CalendarView[] {
@@ -324,7 +349,10 @@ class SignInTab extends PluginSettingTab {
 			.setName('Disconnect this device')
 			.setDesc('Forgets the sign-in here only. To sign out every device, remove the app in your Google account settings.')
 			.addButton((b) =>
-				b.setButtonText('Disconnect').onClick(() => {
+				b.setButtonText('Disconnect').onClick(async () => {
+					const left = this.plugin.changes.waiting.length;
+					if (left && !(await choose(this.app, 'Disconnect anyway?', `${left === 1 ? '1 change hasn\'t' : `${left} changes haven\'t`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
+					this.plugin.changes.clear();
 					this.plugin.auth.disconnect();
 					this.plugin.store.clear();
 					this.plugin.rebuild();
