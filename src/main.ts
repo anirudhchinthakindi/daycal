@@ -1,0 +1,390 @@
+import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import qrcode from 'qrcode-generator';
+import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
+import { type CalendarEntry, GoogleCalendar, newEventId } from './google';
+import { WRITABLE_CALENDARS } from './local';
+import { EventStore } from './store';
+import { CalendarView, ICON, VIEW_TYPE } from './view';
+
+interface Settings {
+	/** 0 is Sunday. */
+	weekStart: number;
+	/** An IANA name, shown as a second hour column on the Mac. */
+	secondZone: string;
+}
+
+const CODE_VISIBLE_MS = 60_000;
+
+export default class VaultCalendar extends Plugin {
+	auth!: Auth;
+	google!: GoogleCalendar;
+	store!: EventStore;
+	settings: Settings = { weekStart: 1, secondZone: '' };
+
+	async onload(): Promise<void> {
+		this.auth = new Auth(this.app);
+		this.google = new GoogleCalendar((force) => this.auth.token(force));
+		this.store = new EventStore(this.app, this.google);
+		// Only these two preferences are kept in the vault.
+		const saved = (await this.loadData()) as Partial<Settings> | null;
+		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
+		if (isZone(saved?.secondZone)) this.settings.secondZone = saved?.secondZone as string;
+		this.registerView(VIEW_TYPE, (leaf) => new CalendarView(leaf, this));
+		this.addRibbonIcon(ICON, 'Open calendar', () => void this.openCalendar());
+		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
+		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
+		this.addSettingTab(new SignInTab(this));
+		// For a Home Screen shortcut: obsidian://vault-calendar-open?vault=…
+		this.registerObsidianProtocolHandler(`${PROTOCOL}-open`, () => void this.openCalendar());
+		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
+		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
+	}
+
+	private views(): CalendarView[] {
+		return this.app.workspace.getLeavesOfType(VIEW_TYPE).flatMap((l) => (l.view instanceof CalendarView ? [l.view] : []));
+	}
+
+	async openCalendar(): Promise<CalendarView | null> {
+		const { workspace } = this.app;
+		const open = workspace.getLeavesOfType(VIEW_TYPE)[0];
+		const leaf = open ?? workspace.getLeaf(Platform.isPhone ? false : 'tab');
+		if (!open) await leaf.setViewState({ type: VIEW_TYPE, active: true });
+		await workspace.revealLeaf(leaf);
+		return leaf.view instanceof CalendarView ? leaf.view : null;
+	}
+
+	openSettings(): void {
+		// Not in Obsidian's published API, so do nothing if it ever changes.
+		const { setting } = this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } };
+		setting?.open?.();
+		setting?.openTabById?.(this.manifest.id);
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		this.rebuild();
+	}
+
+	/** After signing in or out, or a changed preference. */
+	rebuild(): void {
+		for (const v of this.views()) v.build();
+	}
+}
+
+const isZone = (zone: unknown): boolean => {
+	try {
+		return typeof zone === 'string' && !!zone && !!new Intl.DateTimeFormat('en', { timeZone: zone });
+	} catch {
+		return false;
+	}
+};
+
+function message(e: unknown): string {
+	return e instanceof Error ? e.message : String(e);
+}
+
+class SignInTab extends PluginSettingTab {
+	icon = ICON;
+	private clientId = '';
+	private clientSecret = '';
+	private pasted = '';
+	private status = '';
+	private calendars: CalendarEntry[] = [];
+	private testEventId = '';
+	/** Kept until Google confirms, so trying again after a lost connection cannot make a second event. */
+	private pendingId = '';
+	private busy = false;
+
+	constructor(private plugin: VaultCalendar) {
+		super(plugin.app, plugin);
+	}
+
+	display(): void {
+		const { containerEl } = this;
+		containerEl.empty();
+		const login = this.plugin.auth.login;
+		if (login) this.showConnected(login.signedInAt, login.expiresAt);
+		else if (Platform.isDesktopApp) this.showSignIn();
+		else this.showPaste();
+		containerEl.createEl('p', { text: this.status, attr: { role: 'status' } });
+		this.showPreferences();
+		if (login && this.calendars.length) {
+			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
+			const list = containerEl.createEl('ul');
+			for (const c of this.calendars) list.createEl('li', { text: `${c.name}${c.canEdit ? '' : ' (view only)'}` });
+		}
+	}
+
+	private showPreferences(): void {
+		const { settings } = this.plugin;
+		if (Platform.isMobile)
+			new Setting(this.containerEl)
+				.setName('Home Screen shortcut')
+				.setDesc('Copies a link that opens your calendar. Use it with "Open URLs" in the Shortcuts app.')
+				.addButton((b) =>
+					b.setButtonText('Copy link').onClick(async () => {
+						await navigator.clipboard.writeText(`obsidian://${PROTOCOL}-open?vault=${encodeURIComponent(this.app.vault.getName())}`);
+						new Notice('Link copied.');
+					}),
+				);
+		new Setting(this.containerEl).setName('View').setHeading();
+		new Setting(this.containerEl).setName('Week starts on').addDropdown((d) =>
+			d
+				.addOptions({ '1': 'Monday', '0': 'Sunday', '6': 'Saturday' })
+				.setValue(String(settings.weekStart))
+				.onChange((v) => {
+					settings.weekStart = Number(v);
+					void this.plugin.saveSettings();
+				}),
+		);
+		new Setting(this.containerEl)
+			.setName('Second time zone')
+			.setDesc('Adds a second hour column on the Mac.')
+			.addDropdown((d) => {
+				d.addOption('', 'None');
+				for (const zone of Intl.supportedValuesOf('timeZone')) d.addOption(zone, zone.replace(/_/g, ' '));
+				d.setValue(settings.secondZone).onChange((v) => {
+					settings.secondZone = v;
+					void this.plugin.saveSettings();
+				});
+			});
+	}
+
+	hide(): void {
+		this.clientSecret = '';
+		this.pasted = '';
+		super.hide();
+	}
+
+	private showSignIn(): void {
+		new Setting(this.containerEl).setName('Client ID').addText((t) =>
+			t.setValue(this.clientId).onChange((v) => {
+				this.clientId = v.trim();
+			}),
+		);
+		new Setting(this.containerEl)
+			.setName('Client secret')
+			.setDesc('Kept in this Mac\'s Obsidian secret storage, not in your vault.')
+			.addText((t) => {
+				t.inputEl.type = 'password';
+				t.setValue(this.clientSecret).onChange((v) => {
+					this.clientSecret = v.trim();
+				});
+			});
+		new Setting(this.containerEl).addButton((b) =>
+			b
+				.setButtonText('Sign in with Google')
+				.setCta()
+				.setDisabled(this.busy)
+				.onClick(() =>
+					this.run('Finish signing in in your browser…', async () => {
+						if (!this.clientId || !this.clientSecret) throw new Error('Enter the client ID and secret first.');
+						await this.plugin.auth.signIn({ clientId: this.clientId, clientSecret: this.clientSecret });
+						this.clientSecret = '';
+						this.plugin.rebuild();
+						return this.loadCalendars();
+					}),
+				),
+		);
+	}
+
+	private showPaste(): void {
+		new Setting(this.containerEl)
+			.setName('Connect this device')
+			.setDesc('On your Mac, open this same screen and choose "Connect iPhone". Scan the code with the Camera app, or paste it here.')
+			.addText((t) => {
+				t.inputEl.type = 'password';
+				t.setPlaceholder('Paste code').onChange((v) => {
+					this.pasted = v;
+				});
+			})
+			.addButton((b) =>
+				b.setButtonText('Connect').setCta().onClick(() => {
+					new ConnectModal(this.plugin, this.pasted, () => void this.check()).open();
+				}),
+			);
+	}
+
+	private showConnected(signedInAt: number, expiresAt?: number): void {
+		const el = this.containerEl;
+		new Setting(el)
+			.setName('Connected to Google')
+			.setDesc(
+				`Signed in ${new Date(signedInAt).toLocaleString()}. ${
+					expiresAt ? `Google says this sign-in expires ${new Date(expiresAt).toLocaleString()}.` : 'Google gave no expiry date.'
+				}`,
+			)
+			.addButton((b) => b.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check()));
+		if (WRITABLE_CALENDARS.length)
+			new Setting(el)
+				.setName('Test event')
+				.setDesc('Creates one event an hour from now in the test calendar, then lets you delete it.')
+				.addButton((b) =>
+					b
+						.setButtonText('Create')
+						.setDisabled(this.busy || !!this.testEventId)
+						.onClick(() => this.run('Creating…', () => this.createTestEvent())),
+				)
+				.addButton((b) =>
+					b
+						.setButtonText('Delete')
+						.setDisabled(this.busy || !this.testEventId)
+						.onClick(() => this.run('Deleting…', () => this.deleteTestEvent())),
+				);
+		if (Platform.isDesktopApp)
+			new Setting(el)
+				.setName('Connect iPhone')
+				.setDesc('Shows a code that gives access to your calendars. Don\'t share or screenshot it.')
+				.addButton((b) => b.setButtonText('Show code').onClick(() => new CodeModal(this.plugin).open()));
+		new Setting(el)
+			.setName('Disconnect this device')
+			.setDesc('Forgets the sign-in here only. To sign out every device, remove the app in your Google account settings.')
+			.addButton((b) =>
+				b.setButtonText('Disconnect').onClick(() => {
+					this.plugin.auth.disconnect();
+					this.plugin.store.clear();
+					this.plugin.rebuild();
+					this.calendars = [];
+					this.testEventId = '';
+					this.status = 'Disconnected.';
+					this.display();
+				}),
+			);
+	}
+
+	private check(): Promise<void> {
+		return this.run('Checking…', async () => {
+			// Forces a fresh token, so this proves the sign-in itself still works.
+			await this.plugin.auth.token(true);
+			return this.loadCalendars();
+		});
+	}
+
+	private async loadCalendars(): Promise<string> {
+		this.calendars = await this.plugin.google.calendars();
+		return `Working. Checked ${new Date().toLocaleString()}.`;
+	}
+
+	private async createTestEvent(): Promise<string> {
+		const id = (this.pendingId ||= newEventId());
+		const start = Date.now() + 3_600_000;
+		const device = Platform.isMobile ? 'iPhone' : 'Mac';
+		await this.plugin.google.createEvent(WRITABLE_CALENDARS[0] as string, {
+			id,
+			summary: `Obsidian test from ${device}`,
+			start: { dateTime: new Date(start).toISOString() },
+			end: { dateTime: new Date(start + 1_800_000).toISOString() },
+		});
+		this.testEventId = id;
+		this.pendingId = '';
+		return `Created "Obsidian test from ${device}". Look for it in Google Calendar, then delete it here.`;
+	}
+
+	private async deleteTestEvent(): Promise<string> {
+		await this.plugin.google.deleteEvent(WRITABLE_CALENDARS[0] as string, this.testEventId);
+		this.testEventId = '';
+		return 'Deleted the test event.';
+	}
+
+	private async run(working: string, action: () => Promise<string>): Promise<void> {
+		if (this.busy) return;
+		this.busy = true;
+		this.status = working;
+		this.display();
+		try {
+			this.status = await action();
+		} catch (e) {
+			this.status = e instanceof SignInError ? message(e) : `Didn't work: ${message(e)}`;
+		} finally {
+			this.busy = false;
+			this.display();
+		}
+	}
+}
+
+/** Mac: shows the QR code for one minute. */
+class CodeModal extends Modal {
+	private timer = 0;
+
+	constructor(private plugin: VaultCalendar) {
+		super(plugin.app);
+	}
+
+	onOpen(): void {
+		const login = this.plugin.auth.login;
+		if (!login) return this.close();
+		const code = encodeLogin(login);
+		this.setTitle('Connect iPhone');
+		this.contentEl.createEl('p', {
+			text: 'Anyone who scans this can see and change your calendars. It disappears after 60 seconds.',
+		});
+		const qr = qrcode(0, 'L');
+		const vault = encodeURIComponent(this.app.vault.getName());
+		qr.addData(`obsidian://${PROTOCOL}?vault=${vault}&code=${code}`);
+		qr.make();
+		this.contentEl.createEl('img', {
+			cls: 'vault-calendar-qr',
+			attr: { src: qr.createDataURL(4, 16), alt: 'QR code to connect your iPhone' },
+		});
+		new Setting(this.contentEl)
+			.setDesc('If scanning fails, copy the code and paste it into this plugin\'s settings on your iPhone.')
+			.addButton((b) =>
+				b.setButtonText('Copy code').onClick(async () => {
+					await navigator.clipboard.writeText(code);
+					new Notice('Code copied. Copy something else afterwards to clear it.');
+				}),
+			);
+		this.timer = window.setTimeout(() => this.close(), CODE_VISIBLE_MS);
+	}
+
+	onClose(): void {
+		window.clearTimeout(this.timer);
+		this.contentEl.empty();
+	}
+}
+
+class ConnectModal extends Modal {
+	constructor(
+		private plugin: VaultCalendar,
+		private code: string,
+		private connected: () => void = () => {},
+	) {
+		super(plugin.app);
+	}
+
+	onOpen(): void {
+		this.setTitle('Connect to Google Calendar?');
+		this.contentEl.createEl('p', {
+			text: `Continue only if you just made this code on your own Mac.${
+				this.plugin.auth.login ? ' It replaces the sign-in on this device.' : ''
+			}`,
+		});
+		const status = this.contentEl.createEl('p', { attr: { role: 'status' } });
+		new Setting(this.contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b) =>
+				b
+					.setButtonText('Connect')
+					.setCta()
+					.onClick(async () => {
+						b.setDisabled(true);
+						status.setText('Connecting…');
+						try {
+							await this.plugin.auth.adopt(decodeLogin(this.code));
+							new Notice('Connected to Google Calendar.');
+							this.plugin.rebuild();
+							this.close();
+							this.connected();
+						} catch (e) {
+							status.setText(message(e));
+							b.setDisabled(false);
+						}
+					}),
+			);
+	}
+
+	onClose(): void {
+		this.code = '';
+		this.contentEl.empty();
+	}
+}

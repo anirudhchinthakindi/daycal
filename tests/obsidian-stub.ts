@@ -1,0 +1,6 @@
+type Req = { url: string; method?: string; headers?: Record<string, string>; body?: string; contentType?: string };
+type Res = { status: number; text: string };
+let impl: (r: Req) => Promise<Res>;
+export const setRequestUrl = (f: typeof impl) => { impl = f; };
+export const requestUrl = (r: Req) => impl(r);
+export const Platform = { isDesktopApp: true, isMobile: false };

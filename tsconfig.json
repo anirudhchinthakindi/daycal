@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "module": "ESNext", "target": "ES2021", "moduleResolution": "bundler",
+    "strict": true, "noUncheckedIndexedAccess": true, "noImplicitReturns": true,
+    "isolatedModules": true, "skipLibCheck": true, "types": [],
+    "lib": ["ES2022", "ES2022.Intl", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/**/*.ts"]
+}
