@@ -167,15 +167,25 @@ button.vault-calendar-plain {
 	background: var(--background-modifier-hover) !important;
 }
 .vault-calendar-day.is-today > span {
+	font-weight: var(--font-semibold);
+}
+/* Today's date sits in a true circle everywhere, sized from its own text. */
+.vault-calendar-day.is-today > span,
+.vault-calendar .fc .fc-day-today .vault-calendar-heading-number,
+.vault-calendar .fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
 	display: inline-flex;
+	flex: none;
 	align-items: center;
 	justify-content: center;
-	min-width: 22px;
-	height: 22px;
-	border-radius: 11px;
+	box-sizing: border-box;
+	width: 1.8em;
+	height: 1.8em;
+	padding: 0;
+	border-radius: 50%;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
 	background: var(--interactive-accent);
 	color: var(--text-on-accent);
-	font-weight: var(--font-semibold);
 }
 .vault-calendar-calendars label {
 	display: flex;
@@ -260,16 +270,9 @@ button.vault-calendar-plain {
 	color: var(--text-normal);
 	font-weight: var(--font-bold);
 }
-.vault-calendar .fc .fc-day-today .vault-calendar-heading-number {
-	padding: 1px 6px;
-	border-radius: 10px;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
-}
 .vault-calendar .fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
+	margin: 2px;
 	font-weight: var(--font-bold);
-	text-decoration: underline;
-	text-underline-offset: 3px;
 }
 .vault-calendar .fc .fc-event {
 	cursor: pointer;
@@ -603,8 +606,8 @@ a.vault-calendar-join {
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
-	gap: 2px;
-	height: 48px;
+	gap: 1px;
+	height: 52px;
 	font-size: var(--font-ui-medium);
 }
 .is-narrow .vault-calendar-pane,
@@ -618,7 +621,18 @@ a.vault-calendar-join {
 	-webkit-touch-callout: none;
 }
 .is-narrow .fc .fc-timegrid-slot {
-	height: 30px;
+	height: var(--vault-calendar-slot, 30px);
+}
+/* Nothing in a row may hold it open, or pinched rows come out uneven. Labels hang from the hour line. */
+.is-narrow .fc .fc-timegrid-slot:empty::before {
+	content: none;
+}
+.is-narrow .fc .fc-timegrid-slot-label {
+	vertical-align: top;
+}
+.is-narrow .fc .fc-timegrid-slot-label-frame {
+	height: 0;
+	line-height: 1.2;
 }
 .is-narrow .vault-calendar-views {
 	margin: 6px 16px;

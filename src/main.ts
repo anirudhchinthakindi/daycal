@@ -33,6 +33,8 @@ export default class VaultCalendar extends Plugin {
 		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
 		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
 		this.addSettingTab(new SignInTab(this));
+		// For a Home Screen shortcut: obsidian://vault-calendar-open?vault=…
+		this.registerObsidianProtocolHandler(`${PROTOCOL}-open`, () => void this.openCalendar());
 		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
 	}
@@ -114,6 +116,16 @@ class SignInTab extends PluginSettingTab {
 
 	private showPreferences(): void {
 		const { settings } = this.plugin;
+		if (Platform.isMobile)
+			new Setting(this.containerEl)
+				.setName('Home Screen shortcut')
+				.setDesc('Copies a link that opens your calendar. Use it with "Open URLs" in the Shortcuts app.')
+				.addButton((b) =>
+					b.setButtonText('Copy link').onClick(async () => {
+						await navigator.clipboard.writeText(`obsidian://${PROTOCOL}-open?vault=${encodeURIComponent(this.app.vault.getName())}`);
+						new Notice('Link copied.');
+					}),
+				);
 		new Setting(this.containerEl).setName('View').setHeading();
 		new Setting(this.containerEl).setName('Week starts on').addDropdown((d) =>
 			d

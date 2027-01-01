@@ -16,6 +16,51 @@ function settleFrom(pane: HTMLElement, x: number): void {
 	pane.style.transform = 'translateX(0)';
 }
 
+/**
+ * Two fingers moving apart or together vertically. Reports how much taller the content should be than when
+ * the fingers landed, and the height on screen they are centered on.
+ */
+export function onPinch(area: HTMLElement, start: () => void, change: (scale: number, centerY: number) => void, done: () => void): void {
+	let active = false;
+	let from = 0;
+	let frame = 0;
+	const spread = (t: TouchList) => Math.abs((t[0] as Touch).clientY - (t[1] as Touch).clientY);
+	area.addEventListener(
+		'touchstart',
+		(e) => {
+			if (e.touches.length !== 2) return;
+			e.preventDefault();
+			// Ends the long press that FullCalendar began timing with the first finger.
+			const first = e.touches[0] as Touch;
+			first.target.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true, touches: [], targetTouches: [], changedTouches: [first] }));
+			from = spread(e.touches);
+			active = true;
+			start();
+		},
+		{ passive: false },
+	);
+	area.addEventListener(
+		'touchmove',
+		(e) => {
+			if (!active || e.touches.length !== 2) return;
+			e.preventDefault();
+			// Fingers that land side by side have almost no height between them, so small moves count against at least 80 px.
+			const scale = 1 + (spread(e.touches) - from) / Math.max(from, 80);
+			const center = ((e.touches[0] as Touch).clientY + (e.touches[1] as Touch).clientY) / 2;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => change(scale, center));
+		},
+		{ passive: false },
+	);
+	const end = (e: TouchEvent) => {
+		if (!active || e.touches.length > 1) return;
+		active = false;
+		done();
+	};
+	area.addEventListener('touchend', end);
+	area.addEventListener('touchcancel', end);
+}
+
 const TURN_PX = 70;
 const PAUSE_MS = 120;
 
@@ -100,6 +145,14 @@ export function onSwipe(area: HTMLElement, pane: HTMLElement, go: (direction: 1 
 		}
 		last = [...last.slice(-4), { x: e.clientX, t: e.timeStamp }];
 		place(base + e.clientX - startX);
+	});
+	// Otherwise the browser may take the swipe for a fling of its own and swallow the next tap.
+	area.addEventListener('touchmove', (e) => locked && id !== -1 && e.cancelable && e.preventDefault(), { passive: false });
+	// A second finger means a pinch, so the page goes back.
+	area.addEventListener('touchstart', (e) => {
+		if (e.touches.length < 2 || id === -1) return;
+		id = -1;
+		if (locked) settle(base + (last[last.length - 1]?.x ?? startX) - startX);
 	});
 	const end = (e: PointerEvent) => {
 		if (e.pointerId !== id) return;
