@@ -140,8 +140,6 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 
 ## Roadmap
 
-Each phase gets its own pull request.
-
 | Phase | What it covers | Status |
 |---|---|---|
 | 0 | Check Google and Obsidian's rules, and plan | Done |
