@@ -67,7 +67,7 @@ export class Slider {
 		this.fixed = null;
 		this.grid.toggleClass('is-sliding', !!size);
 		// Turning a page in the month or agenda leaves one behind, and it would make every slide lag.
-		this.grid.style.transition = '';
+		this.grid.removeClass('is-settling');
 		if (!size) {
 			this.spare = this.x = 0;
 			this.grid.style.width = this.grid.style.transform = '';

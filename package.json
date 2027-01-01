@@ -2,6 +2,7 @@
 	"name": "daycal",
 	"version": "0.5.0",
 	"private": true,
+	"license": "MIT",
 	"description": "View, search and edit your Google Calendar events in Obsidian.",
 	"main": "main.js",
 	"type": "module",
