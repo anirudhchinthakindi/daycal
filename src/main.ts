@@ -2,21 +2,79 @@ import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsi
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
 import { type CalendarEntry, GoogleCalendar, newEventId, WRITABLE_CALENDARS } from './google';
+import { EventStore } from './store';
+import { CalendarView, VIEW_TYPE } from './view';
+
+interface Settings {
+	/** 0 is Sunday. */
+	weekStart: number;
+	/** An IANA name, shown as a second hour column on the Mac. */
+	secondZone: string;
+}
 
 const CODE_VISIBLE_MS = 60_000;
 
 export default class VaultCalendar extends Plugin {
 	auth!: Auth;
 	google!: GoogleCalendar;
+	store!: EventStore;
+	settings: Settings = { weekStart: 1, secondZone: '' };
 
-	onload(): void {
+	async onload(): Promise<void> {
 		this.auth = new Auth(this.app);
 		this.google = new GoogleCalendar((force) => this.auth.token(force));
+		this.store = new EventStore(this.app, this.google);
+		// Only these two preferences are kept in the vault.
+		const saved = (await this.loadData()) as Partial<Settings> | null;
+		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
+		if (isZone(saved?.secondZone)) this.settings.secondZone = saved?.secondZone as string;
+		this.registerView(VIEW_TYPE, (leaf) => new CalendarView(leaf, this));
+		this.addRibbonIcon('calendar', 'Open calendar', () => void this.openCalendar());
+		this.addCommand({ id: 'open', name: 'Open calendar', callback: () => void this.openCalendar() });
+		this.addCommand({ id: 'search', name: 'Search events', callback: async () => (await this.openCalendar())?.openSearch() });
 		this.addSettingTab(new SignInTab(this));
 		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
 	}
+
+	private views(): CalendarView[] {
+		return this.app.workspace.getLeavesOfType(VIEW_TYPE).flatMap((l) => (l.view instanceof CalendarView ? [l.view] : []));
+	}
+
+	async openCalendar(): Promise<CalendarView | null> {
+		const { workspace } = this.app;
+		const open = workspace.getLeavesOfType(VIEW_TYPE)[0];
+		const leaf = open ?? workspace.getLeaf(Platform.isPhone ? false : 'tab');
+		if (!open) await leaf.setViewState({ type: VIEW_TYPE, active: true });
+		await workspace.revealLeaf(leaf);
+		return leaf.view instanceof CalendarView ? leaf.view : null;
+	}
+
+	openSettings(): void {
+		// Not in Obsidian's published API, so do nothing if it ever changes.
+		const { setting } = this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } };
+		setting?.open?.();
+		setting?.openTabById?.(this.manifest.id);
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
+		this.rebuild();
+	}
+
+	/** After signing in or out, or a changed preference. */
+	rebuild(): void {
+		for (const v of this.views()) v.build();
+	}
 }
+
+const isZone = (zone: unknown): boolean => {
+	try {
+		return typeof zone === 'string' && !!zone && !!new Intl.DateTimeFormat('en', { timeZone: zone });
+	} catch {
+		return false;
+	}
+};
 
 function message(e: unknown): string {
 	return e instanceof Error ? e.message : String(e);
@@ -46,11 +104,37 @@ class SignInTab extends PluginSettingTab {
 		else if (Platform.isDesktopApp) this.showSignIn();
 		else this.showPaste();
 		containerEl.createEl('p', { text: this.status, attr: { role: 'status' } });
+		this.showPreferences();
 		if (login && this.calendars.length) {
 			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
 			const list = containerEl.createEl('ul');
 			for (const c of this.calendars) list.createEl('li', { text: `${c.name}${c.canEdit ? '' : ' (view only)'}` });
 		}
+	}
+
+	private showPreferences(): void {
+		const { settings } = this.plugin;
+		new Setting(this.containerEl).setName('View').setHeading();
+		new Setting(this.containerEl).setName('Week starts on').addDropdown((d) =>
+			d
+				.addOptions({ '1': 'Monday', '0': 'Sunday', '6': 'Saturday' })
+				.setValue(String(settings.weekStart))
+				.onChange((v) => {
+					settings.weekStart = Number(v);
+					void this.plugin.saveSettings();
+				}),
+		);
+		new Setting(this.containerEl)
+			.setName('Second time zone')
+			.setDesc('Adds a second hour column on the Mac.')
+			.addDropdown((d) => {
+				d.addOption('', 'None');
+				for (const zone of Intl.supportedValuesOf('timeZone')) d.addOption(zone, zone.replace(/_/g, ' '));
+				d.setValue(settings.secondZone).onChange((v) => {
+					settings.secondZone = v;
+					void this.plugin.saveSettings();
+				});
+			});
 	}
 
 	hide(): void {
@@ -84,6 +168,7 @@ class SignInTab extends PluginSettingTab {
 						if (!this.clientId || !this.clientSecret) throw new Error('Enter the client ID and secret first.');
 						await this.plugin.auth.signIn({ clientId: this.clientId, clientSecret: this.clientSecret });
 						this.clientSecret = '';
+						this.plugin.rebuild();
 						return this.loadCalendars();
 					}),
 				),
@@ -143,6 +228,8 @@ class SignInTab extends PluginSettingTab {
 			.addButton((b) =>
 				b.setButtonText('Disconnect').onClick(() => {
 					this.plugin.auth.disconnect();
+					this.plugin.store.clear();
+					this.plugin.rebuild();
 					this.calendars = [];
 					this.testEventId = '';
 					this.status = 'Disconnected.';
@@ -271,6 +358,7 @@ class ConnectModal extends Modal {
 						try {
 							await this.plugin.auth.adopt(decodeLogin(this.code));
 							new Notice('Connected to Google Calendar.');
+							this.plugin.rebuild();
 							this.close();
 							this.connected();
 						} catch (e) {

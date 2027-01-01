@@ -182,7 +182,7 @@ test('the built plugin loads with only Obsidian available, as on iPhone', () => 
 		require: (id: string) => {
 			loaded.push(id);
 			if (id !== 'obsidian') throw new Error(`no ${id} on iPhone`);
-			return { Plugin: cls(), Modal: cls(), PluginSettingTab: cls(), Setting: cls(), Notice: cls(), Platform: {}, requestUrl: () => {} };
+			return { Plugin: cls(), Modal: cls(), PluginSettingTab: cls(), ItemView: cls(), Scope: cls(), Setting: cls(), Notice: cls(), Platform: {}, requestUrl: () => {} };
 		},
 	});
 	assert.equal(typeof module.exports.default, 'function');

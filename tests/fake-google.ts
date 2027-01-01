@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
+import { FakeCalendar } from './fake-calendar';
 
 /** In-memory stand-in for Google's sign-in and calendar servers. */
 export class FakeGoogle {
 	refreshTokens = new Set<string>();
 	access = new Set<string>();
 	events = new Map<string, unknown>();
+	cal = new FakeCalendar();
 	log: string[] = [];
 	challenge = '';
 	redirect = '';
@@ -64,6 +66,7 @@ export class FakeGoogle {
 			const i = Number(url.searchParams.get('pageToken') ?? 0);
 			return reply(200, { items: this.calendars.slice(i, i + 2), ...(i + 2 < this.calendars.length ? { nextPageToken: String(i + 2) } : {}) });
 		}
+		if (r.method === 'GET') return this.cal.get(url);
 		const id = url.pathname.split('/events')[1]?.slice(1) ?? '';
 		if (r.method === 'POST') {
 			const ev = JSON.parse(r.body ?? '{}') as { id: string };

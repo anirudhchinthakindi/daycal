@@ -1,0 +1,204 @@
+import type { App } from 'obsidian';
+import { SignInError } from './auth';
+import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from './google';
+import { addDays, type CalEvent, monthsBetween, monthStart, overlaps } from './model';
+
+const PREFIX = 'vault-calendar:';
+/** iPhone allows a page about 5 MB in all. Month data beyond this many characters is dropped, oldest use first. */
+const MAX_SAVED = 1_500_000;
+const MARGIN_DAYS = 7;
+
+type Month = Record<string, CalEvent[]>;
+interface Index {
+	months: Record<string, { size: number; used: number }>;
+	updatedAt: number;
+}
+
+export type Problem = { kind: 'offline' | 'signin' | 'some' | 'error'; text: string };
+
+/** Events by month and calendar. Saved on this device only, in Obsidian's local storage, never in the vault. */
+export class EventStore {
+	calendars: CalendarEntry[];
+	problem: Problem | null = null;
+	loading = 0;
+	private listeners = new Set<() => void>();
+	private months = new Map<string, Month>();
+	private index: Index;
+	/** The newest request applied to each month and calendar, so a slow old answer can't replace a newer one. */
+	private applied = new Map<string, number>();
+	private requests = 0;
+	private generation = 0;
+
+	constructor(
+		private app: App,
+		private google: GoogleCalendar,
+	) {
+		this.calendars = (this.read('calendars') as CalendarEntry[] | null) ?? [];
+		this.index = (this.read('index') as Index | null) ?? { months: {}, updatedAt: 0 };
+	}
+
+	/** Calls back after every change. Returns a function that stops it. */
+	listen(changed: () => void): () => void {
+		this.listeners.add(changed);
+		return () => this.listeners.delete(changed);
+	}
+
+	private onChange(): void {
+		for (const changed of this.listeners) changed();
+	}
+
+	get updatedAt(): number {
+		return this.index.updatedAt;
+	}
+
+	private read(key: string): unknown {
+		try {
+			return this.app.loadLocalStorage(PREFIX + key);
+		} catch {
+			return null;
+		}
+	}
+
+	get hidden(): Set<string> {
+		const saved = this.read('hidden') as string[] | null;
+		return new Set(saved ?? this.calendars.filter((c) => !c.selected).map((c) => c.id));
+	}
+
+	setShown(calendarId: string, shown: boolean): void {
+		const hidden = this.hidden;
+		if (shown) hidden.delete(calendarId);
+		else hidden.add(calendarId);
+		this.app.saveLocalStorage(`${PREFIX}hidden`, [...hidden]);
+		this.onChange();
+	}
+
+	private month(key: string): Month {
+		let m = this.months.get(key);
+		if (!m) {
+			m = (this.index.months[key] && (this.read(`m:${key}`) as Month | null)) || {};
+			this.months.set(key, m);
+		}
+		return m;
+	}
+
+	/** Events of the shown calendars between two times, each once. */
+	events(from: Date, to: Date): CalEvent[] {
+		const hidden = this.hidden;
+		const out = new Map<string, CalEvent>();
+		for (const key of monthsBetween(from, to))
+			for (const [id, events] of Object.entries(this.month(key)))
+				if (!hidden.has(id)) for (const e of events) if (overlaps(e, from, to)) out.set(`${id}/${e.id}`, e);
+		return [...out.values()];
+	}
+
+	/** Everything saved on this device, hidden calendars included, for search. */
+	all(): CalEvent[] {
+		const out = new Map<string, CalEvent>();
+		for (const key of new Set([...Object.keys(this.index.months), ...this.months.keys()]))
+			for (const [id, events] of Object.entries(this.month(key))) for (const e of events) out.set(`${id}/${e.id}`, e);
+		return [...out.values()];
+	}
+
+	/** Fetches the months around a range for every shown calendar. What was saved stays visible meanwhile. */
+	async refresh(from: Date, to: Date): Promise<void> {
+		const request = ++this.requests;
+		const generation = this.generation;
+		const keys = monthsBetween(addDays(from, -MARGIN_DAYS), addDays(to, MARGIN_DAYS));
+		const start = monthStart(keys[0] as string);
+		const end = monthStart(keys[keys.length - 1] as string, 1);
+		this.loading++;
+		this.onChange();
+		try {
+			const calendars = await this.google.calendars();
+			if (generation !== this.generation) return;
+			this.calendars = calendars;
+			this.save('calendars', calendars);
+			const hidden = this.hidden;
+			const failed: unknown[] = [];
+			const shown = calendars.filter((c) => !hidden.has(c.id));
+			await mapLimit(shown, 6, async (c) => {
+				try {
+					const events = await this.google.events(c.id, start, end);
+					if (generation !== this.generation) return;
+					for (const key of keys) {
+						const slot = `${key}/${c.id}`;
+						if ((this.applied.get(slot) ?? 0) > request) continue;
+						this.applied.set(slot, request);
+						this.month(key)[c.id] = events.filter((e) => overlaps(e, monthStart(key), monthStart(key, 1)));
+					}
+				} catch (e) {
+					failed.push(e);
+				}
+			});
+			if (generation !== this.generation) return;
+			// A calendar removed from the account leaves the saved copy too.
+			const known = new Set(calendars.map((c) => c.id));
+			for (const key of keys) for (const id of Object.keys(this.month(key))) if (!known.has(id)) delete this.month(key)[id];
+			if (failed.length < shown.length || !shown.length) this.index.updatedAt = Date.now();
+			this.persist(keys);
+			this.problem = !failed.length
+				? null
+				: failed.length === shown.length
+					? describe(failed[0])
+					: { kind: 'some', text: `${failed.length} of ${shown.length} calendars couldn't be updated.` };
+		} catch (e) {
+			if (generation === this.generation) this.problem = describe(e);
+		} finally {
+			this.loading--;
+			if (generation === this.generation) this.onChange();
+		}
+	}
+
+	private save(key: string, value: unknown): boolean {
+		try {
+			this.app.saveLocalStorage(PREFIX + key, value);
+			return true;
+		} catch {
+			// The device's storage is full. The calendar still works from memory.
+			return false;
+		}
+	}
+
+	private persist(keys: string[]): void {
+		const { months } = this.index;
+		for (const key of keys) {
+			const size = JSON.stringify(this.month(key)).length;
+			months[key] = { size, used: Date.now() };
+		}
+		const byAge = Object.keys(months).sort((a, b) => (months[a]?.used ?? 0) - (months[b]?.used ?? 0));
+		const drop = (key: string) => {
+			delete months[key];
+			this.app.saveLocalStorage(`${PREFIX}m:${key}`, null);
+		};
+		let total = byAge.reduce((n, k) => n + (months[k]?.size ?? 0), 0);
+		for (const key of byAge) {
+			if (total <= MAX_SAVED) break;
+			total -= months[key]?.size ?? 0;
+			drop(key);
+		}
+		for (const key of keys) if (months[key] && !this.save(`m:${key}`, this.month(key))) drop(key);
+		this.save('index', this.index);
+	}
+
+	/** Forgets every saved event, for disconnecting. */
+	clear(): void {
+		this.generation++;
+		for (const key of Object.keys(this.index.months)) this.app.saveLocalStorage(`${PREFIX}m:${key}`, null);
+		for (const key of ['index', 'calendars', 'hidden', 'view']) this.app.saveLocalStorage(PREFIX + key, null);
+		this.months.clear();
+		this.applied.clear();
+		this.calendars = [];
+		this.index = { months: {}, updatedAt: 0 };
+		this.problem = null;
+		this.onChange();
+	}
+}
+
+/** Plain words for what went wrong. */
+export function describe(e: unknown): Problem {
+	if (e instanceof SignInError) return { kind: 'signin', text: e.message };
+	if (e instanceof GoogleError) return { kind: 'error', text: `Google couldn't load your calendar: ${e.message}` };
+	if (!navigator.onLine || /ERR_INTERNET|ERR_NETWORK|ERR_NAME|offline|network|connection/i.test(String(e)))
+		return { kind: 'offline', text: 'No internet. Showing saved events.' };
+	return { kind: 'error', text: `Couldn't load your calendar: ${e instanceof Error ? e.message : String(e)}` };
+}

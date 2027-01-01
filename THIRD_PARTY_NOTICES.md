@@ -24,3 +24,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The QR code generator, qrcode-generator, is Copyright (c) 2009 Kazuhiko Arase, under the MIT License.
+FullCalendar is Copyright (c) 2021 Adam Shaw, and Preact is Copyright (c) 2015-present Jason Miller, both under the MIT License.
+The calendar color table in src/model.ts is from Google Calendar Tasks Sync.
