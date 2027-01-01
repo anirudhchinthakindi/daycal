@@ -1,6 +1,7 @@
 import { Notice, setIcon } from 'obsidian';
 import type { App } from 'obsidian';
 import type { CalendarEntry } from './google';
+import { NOTE_VAULTS } from './local';
 import { type CalEvent, findLinks, formatReminder, formatWhen, notePath, parseDescription, type Piece } from './model';
 
 const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe', needsAction: 'No reply yet' };
@@ -100,10 +101,10 @@ function addPiece(el: HTMLElement, app: App, p: Piece): void {
 		});
 }
 
-/** Opens an existing note in Main. It never creates one. */
+/** Opens an existing note in the notes vault. It never creates one. */
 function openNote(app: App, path: string): void {
-	if (app.vault.getName() !== 'Main') {
-		window.open(`obsidian://open?vault=Main&file=${encodeURIComponent(path)}`);
+	if (app.vault.getName() !== NOTE_VAULTS[0]) {
+		window.open(`obsidian://open?vault=${encodeURIComponent(NOTE_VAULTS[0] as string)}&file=${encodeURIComponent(path)}`);
 		return;
 	}
 	const file = app.metadataCache.getFirstLinkpathDest(path, '');

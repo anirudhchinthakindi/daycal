@@ -6,7 +6,8 @@ import vm from 'node:vm';
 import jsQR from 'jsqr';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, SCOPES, SignInError } from '../src/auth';
-import { GoogleCalendar, newEventId, WRITABLE_CALENDARS } from '../src/google';
+import { GoogleCalendar, newEventId } from '../src/google';
+import { WRITABLE_CALENDARS } from '../src/local';
 import { FakeGoogle } from './fake-google';
 import { Platform, setRequestUrl } from './obsidian-stub';
 
