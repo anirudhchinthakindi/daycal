@@ -2,7 +2,7 @@ import { Notice, Platform, PluginSettingTab, Setting } from 'obsidian';
 import { BOOKING_HELP, bookingUrl, type BookingPage, readBookingPages } from './data/booking';
 import { dayKey } from './data/model';
 import { readTaskCalendars, type TaskCalendars } from './data/tasks';
-import { readDevice, saveDevice } from './device';
+import { type DeviceChoices, readDevice, saveDevice } from './device';
 import { PROTOCOL, SignInError } from './google/auth';
 import type { CalendarEntry } from './google/google';
 import { liveChecks, type Result } from './google/livecheck';
@@ -10,6 +10,7 @@ import { type ICloudLogin, PASSWORD_HELP } from './icloud/dav';
 import { isICloud } from './icloud/icloud';
 import { icloudChecks, TEST_NAME } from './icloud/livecheck';
 import { TEST_CALENDARS } from './local';
+import { hasMenuBar } from './menubar';
 import type DayCal from './main';
 import { CodeModal, ConnectModal, message } from './ui/connect';
 import { choose } from './ui/dialogs';
@@ -81,6 +82,7 @@ export class SettingsTab extends PluginSettingTab {
 		if (login) this.showICloud();
 		this.showPreferences();
 		this.showReminders();
+		if (login) this.showOutside();
 		if (login) this.showTasks();
 		this.showBooking();
 		this.showNotes();
@@ -214,6 +216,27 @@ export class SettingsTab extends PluginSettingTab {
 					: 'They show as notifications while Obsidian is running, even behind other windows. If none appear, allow notifications for Obsidian in System Settings.',
 			)
 			.addToggle((t) => t.setValue(readDevice(this.app).reminders).onChange((reminders) => saveDevice(this.app, { reminders })));
+	}
+
+	private showOutside(): void {
+		const set = (change: Partial<DeviceChoices>) => {
+			saveDevice(this.app, change);
+			// Something can stand in the way, which turns it off again.
+			void this.plugin.showOutside().then(() => {
+				if (change.agenda && !readDevice(this.app).agenda) this.display();
+			});
+		};
+		const now = readDevice(this.app);
+		new Setting(this.containerEl).setName('Outside the calendar').setHeading();
+		if (hasMenuBar())
+			new Setting(this.containerEl)
+				.setName('Show the next event in the menu bar')
+				.setDesc('On this Mac, while an Obsidian window with this vault is open. Its menu lists today\'s events.')
+				.addToggle((t) => t.setValue(now.menuBar).onChange((menuBar) => set({ menuBar })));
+		new Setting(this.containerEl)
+			.setName('Keep an agenda note')
+			.setDesc(`Writes what's left of today and the next 6 days to the note "${this.plugin.agenda.path}" in your vault, for Obsidian's own "View note" widget on the Home Screen. Turn this on for one device only, or the copies could get in each other's way. It's updated while Obsidian is running on that device.`)
+			.addToggle((t) => t.setValue(now.agenda).onChange((agenda) => set({ agenda })));
 	}
 
 	private showTasks(): void {

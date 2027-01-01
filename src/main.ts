@@ -1,14 +1,17 @@
 import { debounce, Notice, Platform, Plugin } from 'obsidian';
+import { AgendaNote } from './agenda';
 import { Changes, type Waiting } from './data/changes';
 import type { EventLink } from './data/link';
-import { addDays, formatWhen } from './data/model';
+import { addDays, formatWhen, webUrl } from './data/model';
 import { EventStore } from './data/store';
+import { readDevice, saveDevice } from './device';
 import { Auth, PROTOCOL } from './google/auth';
 import { Editor } from './google/edit';
 import { GoogleCalendar } from './google/google';
 import { Dav, ICloudAuth } from './icloud/dav';
 import { ICloudCalendar } from './icloud/icloud';
 import { Calendars } from './icloud/router';
+import { MenuBarItem } from './menubar';
 import { EventNotes } from './notes';
 import { Reminders } from './reminders';
 import { readSettings, type Settings, SettingsTab } from './settings';
@@ -38,6 +41,8 @@ export default class DayCal extends Plugin {
 	changes!: Changes;
 	notes!: EventNotes;
 	settings!: Settings;
+	agenda!: AgendaNote;
+	private menuBar!: MenuBarItem;
 
 	async onload(): Promise<void> {
 		this.settings = readSettings(await this.loadData());
@@ -87,6 +92,28 @@ export default class DayCal extends Plugin {
 		this.registerInterval(window.setInterval(remind, REMIND_MS));
 		this.registerInterval(window.setInterval(() => void this.lookAhead(), REMIND_MS));
 		this.register(() => reminders.stop());
+		this.menuBar = new MenuBarItem({
+			open: () => void this.openCalendar(),
+			create: () => void this.openCalendar().then((v) => v?.create()),
+			event: (e) => void this.openEvent(e),
+			visit: (url) => {
+				const safe = webUrl(url);
+				if (safe) window.open(safe.href, '_blank');
+			},
+		});
+		this.agenda = new AgendaNote(this.app, () => saveDevice(this.app, { agenda: false }));
+		const outside = debounce(() => void this.showOutside(), 1000);
+		this.app.workspace.onLayoutReady(() => {
+			outside();
+			this.register(this.store.listen(outside));
+			this.registerEvent(this.app.vault.on('rename', (file, old) => this.agenda.renamed(file.path, old)));
+			this.registerEvent(this.app.vault.on('delete', (file) => this.agenda.deleted(file.path)));
+		});
+		this.registerInterval(window.setInterval(outside, REMIND_MS));
+		this.register(() => outside.cancel());
+		this.register(() => this.menuBar.remove());
+		// A reload of the window doesn't unload plugins, and would leave the item behind.
+		this.registerDomEvent(window, 'beforeunload', () => this.menuBar.remove());
 		const { metadataCache, vault, workspace } = this.app;
 		const draw = debounce(() => {
 			this.notes.showLinks((link) => void this.openEvent(link));
@@ -130,6 +157,19 @@ export default class DayCal extends Plugin {
 		this.looked = Date.now();
 		const now = new Date();
 		await this.store.refresh(now, addDays(now, AHEAD_DAYS));
+	}
+
+	/** Brings the menu bar item and the agenda note up to date. Both are off until turned on for this device. */
+	async showOutside(): Promise<void> {
+		const { menuBar, agenda } = readDevice(this.app);
+		const ready = !!this.auth.login && this.store.updatedAt > 0;
+		const now = new Date();
+		this.menuBar.update(menuBar && ready ? this.store.events(addDays(now, 0), addDays(now, 2)) : null, now);
+		if (agenda && ready)
+			await this.agenda.write(this.store.events(addDays(now, 0), addDays(now, 7)), now).catch((e: unknown) => {
+				saveDevice(this.app, { agenda: false });
+				new Notice(`The agenda note is off. ${e instanceof Error ? e.message : String(e)}`, 0);
+			});
 	}
 
 	private views(): CalendarView[] {

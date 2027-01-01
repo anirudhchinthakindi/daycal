@@ -187,7 +187,7 @@ export function format(d: Date, options: Intl.DateTimeFormatOptions): string {
 /** Call when the device's time zone has changed. */
 export const forgetFormats = () => formats.clear();
 
-const time = (d: Date) => format(d, { hour: 'numeric', minute: '2-digit' });
+export const time = (d: Date) => format(d, { hour: 'numeric', minute: '2-digit' });
 const day = (d: Date, now: Date) =>
 	format(d, {
 		weekday: 'short', month: 'short', day: 'numeric',

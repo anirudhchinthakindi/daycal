@@ -76,4 +76,7 @@ const requestUrl = async (r: { url: string; method?: string; headers?: Record<st
 	if (url.pathname.endsWith('/calendarList')) return { status: 200, text: JSON.stringify({ items: calendars }) };
 	return net.cal.handle({ ...r, method: r.method ?? 'GET' });
 };
-module.exports = { ...require('obsidian-app'), requestUrl };
+const app = require('obsidian-app') as { Platform: unknown };
+/** Lets a check pretend to be on a Mac. */
+(window as unknown as { platform: unknown }).platform = app.Platform;
+module.exports = { ...app, requestUrl };

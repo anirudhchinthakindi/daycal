@@ -6,3 +6,6 @@ export const setRequestUrl = (f: typeof impl) => { impl = f; };
 export const requestUrl = (r: Req) => impl(r);
 export const Platform = { isDesktopApp: true, isMobile: false };
 export class Notice { constructor(public text: unknown) {} }
+export class App {}
+export class TFile {}
+export const normalizePath = (path: string) => path.replace(/^\/+|\/+$/g, '');
