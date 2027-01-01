@@ -59,6 +59,23 @@ if (phone) {
     const x = await state(); await page.keyboard.press('ArrowRight'); const y = await state(); await page.keyboard.press('t'); const z = await state();
     if (seen.join() !== 'timeGridDay,dayGridMonth,timeGridWeek' || Math.round((y.start - x.start) / 864e5) !== 7 || z.start !== x.start) throw new Error(JSON.stringify([seen, days(x, y), days(x, z)]));
   });
+  await check('scrolling sideways turns one page per push, in every view', async () => {
+    const box = await page.locator('.vault-calendar-pane').boundingBox();
+    await page.mouse.move(box.x + 300, box.y + 300);
+    // A push, then the fading events macOS sends after the fingers lift.
+    const push = async (sign) => { for (const d of [8, 25, 50, 60, 45, 30, 20, 14, 9, 6, 4, 2, 1]) { await page.mouse.wheel(sign * d, 1); await sleep(12); } };
+    const offset = () => p(() => { const v = window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.view; return [v.currentStart.getTime(), v.type, document.querySelector('.fc-scroller-liquid-absolute')?.scrollTop]; });
+    for (const [view, n] of [['timeGridWeek', 7], ['timeGridDay', 1], ['agenda', 14], ['dayGridMonth', 0]]) {
+      await page.locator(`[data-view=${view}]`).click(); await page.mouse.move(box.x + 300, box.y + 300);
+      const [x] = await offset(); await push(1); const [y] = await offset(); await push(1); const [z] = await offset(); await sleep(200); await push(-1); await sleep(200); await push(-1); const [w] = await offset();
+      const d = [Math.round((y - x) / 864e5), Math.round((z - y) / 864e5)];
+      if (w !== x || (n ? d[0] !== n || d[1] !== n : d[0] < 28 || d[0] > 31 || d[1] < 28 || d[1] > 31)) throw new Error(`${view} ${d} back ${Math.round((w - x) / 864e5)}`);
+    }
+    await page.locator('[data-view=timeGridWeek]').click(); await page.mouse.move(box.x + 300, box.y + 300); await sleep(200);
+    const [x, , s0] = await offset(); await page.mouse.wheel(20, 0); await sleep(500); await page.mouse.wheel(10, -200); await sleep(200); const [y, , s1] = await offset();
+    if (x !== y || s0 === s1) throw new Error('a nudge or vertical scroll turned the page');
+  });
+  await check('the icon differs from the daily note button', async () => { await page.screenshot({ path: '/tmp/e2e/shots/icon.png', clip: { x: 0, y: 30, width: 340, height: 240 } }); return p(() => { const svg = (l) => document.querySelector(`.side-dock-ribbon-action[aria-label*="${l}"]`)?.innerHTML; const a = svg('Open calendar'), b = svg('daily note'); return !!a && !!b && a !== b; }); });
   await check('/ opens search, and typing letters there does not switch views', async () => { await page.keyboard.press('/'); await page.keyboard.type('dwm t'); const s = await state(); const v = await page.getByPlaceholder('Search events').inputValue(); await page.keyboard.press('Escape'); if (v !== 'dwm t' || s.type !== 'timeGridWeek' || await page.locator('.vault-calendar-search').count()) throw new Error(v + s.type); });
   await check('search finds an event in a hidden calendar and can show it', async () => { await page.keyboard.press('/'); await page.keyboard.type('FINAL exam'); await page.locator('.vault-calendar-result', { hasText: 'Old final exam' }).click(); await page.getByText('Show calendar').click(); await page.locator('.fc-event', { hasText: 'Old final exam' }).waitFor(); await page.keyboard.press('Escape'); const n = await page.locator('.vault-calendar-result').count(); await page.keyboard.press('Escape'); await page.keyboard.press('t'); if (n !== 1) throw new Error(String(n)); });
   await check('unticking a calendar hides its events', async () => { const count = () => page.locator('.fc-event', { hasText: 'Club meeting' }).count(); const x = await count(); await page.locator('.vault-calendar-calendars label', { hasText: 'Photography' }).click(); const y = await count(); await page.locator('.vault-calendar-calendars label', { hasText: 'Photography' }).click(); await sleep(200); if (x !== 1 || y !== 0 || (await count()) !== 1) throw new Error(`${x} ${y}`); });
