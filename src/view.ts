@@ -8,12 +8,15 @@ import type VaultCalendar from './main';
 import { addDays, type CalEvent, dayKey, formatWhen, toDate } from './model';
 import { renderEvent } from './panel';
 import { SearchPane } from './searchpane';
-import { onSidewaysScroll, onSwipe } from './swipe';
+import { onPinch, onSidewaysScroll, onSwipe } from './swipe';
 
 export const VIEW_TYPE = 'vault-calendar';
 /** Obsidian's own daily note button already uses the plain calendar. */
 export const ICON = 'calendar-clock';
 const SAVED_VIEW = 'vault-calendar:view';
+const SAVED_SLOT = 'vault-calendar:slot';
+/** Height of half an hour on the phone, in pixels. */
+const SLOT = { usual: 30, least: 11, most: 100 };
 const PHONE_WIDTH = 600;
 const REFRESH_MS = 60_000;
 
@@ -169,10 +172,44 @@ export class CalendarView extends ItemView {
 			// Obsidian leaves swipes alone inside elements marked this way, so its sidebars stay shut.
 			pane.dataset.ignoreSwipe = strip.dataset.ignoreSwipe = 'true';
 			onSwipe(pane, grid, turn);
+			this.pinchHours(pane, grid);
 			onSwipe(strip, strip, (d) => this.calendar && this.calendar.gotoDate(addDays(this.calendar.getDate(), 7 * d)));
 		}
 		this.update();
 		if (this.selected && !this.phone) this.showEvent(this.selected);
+	}
+
+	/** Pinching makes the hours taller or shorter, and keeps the time under the fingers where it is. */
+	private pinchHours(pane: HTMLElement, grid: HTMLElement): void {
+		const saved = Number(this.app.loadLocalStorage(SAVED_SLOT));
+		let slot = saved >= SLOT.least && saved <= SLOT.most ? saved : SLOT.usual;
+		const apply = () => {
+			grid.style.setProperty('--vault-calendar-slot', `${slot}px`);
+			// FullCalendar measures its rows again only when an option changes. Without this, events stay at the
+			// old height and sit beside the wrong hours. The tiny fraction is there to make the value differ.
+			this.calendar?.setOption('eventMinHeight', 20 + slot / 10_000);
+		};
+		apply();
+		let before = slot;
+		const hours = () => grid.querySelector<HTMLElement>('.fc-timegrid-body')?.closest<HTMLElement>('.fc-scroller') ?? null;
+		onPinch(
+			pane,
+			() => {
+				before = slot;
+			},
+			(scale, centerY) => {
+				const scroller = hours();
+				if (!scroller) return;
+				const y = centerY - scroller.getBoundingClientRect().top;
+				const at = (scroller.scrollTop + y) / scroller.scrollHeight;
+				// A whole day never gets shorter than the screen.
+				const least = Math.max(SLOT.least, scroller.clientHeight / 48);
+				slot = Math.min(SLOT.most, Math.max(least, before * scale));
+				apply();
+				scroller.scrollTop = at * scroller.scrollHeight - y;
+			},
+			() => this.app.saveLocalStorage(SAVED_SLOT, Math.round(slot)),
+		);
 	}
 
 	private options(view: string | undefined, date: Date | undefined): CalendarOptions {

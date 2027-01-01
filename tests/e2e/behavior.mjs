@@ -9,7 +9,7 @@ const check = async (name, run) => {
     const r = await run();
     if (r === false) throw new Error('not true');
     console.log('ok  ', name, typeof r === 'string' ? `(${r})` : '');
-  } catch (e) { failed++; console.log('FAIL', name, String(e).split('\n')[0].slice(0, 200)); await page.screenshot({ path: `/tmp/e2e/fail-${phone ? 'p' : 'm'}-${failed}.png` }); }
+  } catch (e) { failed++; console.log('FAIL', name, String(e).split('\n')[0].slice(0, 500)); await page.screenshot({ path: `/tmp/e2e/fail-${phone ? 'p' : 'm'}-${failed}.png` }); }
 };
 const p = (f, arg) => page.evaluate(f, arg);
 const state = () => p(() => {
@@ -41,12 +41,34 @@ if (phone) {
   await check('two quick swipes move two days', async () => { const x = await state(); await touch(line(330, 450, 120, 450, 5)); await touch(line(330, 450, 120, 450, 5)); await sleep(400); const y = await state(); if (days(x, y) !== 2) throw new Error(String(days(x, y))); });
   await check('scrolling up and down keeps the day', async () => { const x = await state(); await touch(line(200, 350, 215, 650, 15)); await sleep(500); const y = await state(); if (days(x, y) || x.scroll === y.scroll) throw new Error(JSON.stringify([x, y])); });
   await check('swiping the week strip moves a week', async () => { const x = await state(); await touch(line(330, 200, 60, 200)); await sleep(400); if (days(x, await state()) !== 7) throw new Error('x'); });
-  await check('long-press on empty space is noticed', async () => { await tap(page.getByRole('button', { name: 'Today', exact: true })); await sleep(200); await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('23:59')); await sleep(200); const box = await page.locator('.vault-calendar-pane').boundingBox(); await touch([[200, box.y + box.height - 50]], { hold: 700 }); await sleep(300); const t = await notice(); if (!/Long-press works/.test(t)) throw new Error(t); });
+  await check('long-press on empty space is noticed', async () => { await tap(page.getByRole('button', { name: 'Today', exact: true })); await sleep(200); await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('23:59')); await sleep(200); if (!(await page.locator('.vault-calendar-strip .is-today').count())) throw new Error('the tap on Today was lost'); const box = await page.locator('.vault-calendar-pane').boundingBox(); await touch([[200, box.y + box.height - 50]], { hold: 700 }); await sleep(300); const t = await notice(); if (!/Long-press works/.test(t)) throw new Error(t); });
   await check('long-press and drag moves an event, then puts it back', async () => {
     await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('17:00')); await sleep(200);
     const top = () => p(() => [...document.querySelectorAll('.fc-timegrid-event-harness')].find((h) => h.textContent.includes('Dinner')).offsetTop); const was = await top(); const el = page.locator('.fc-event', { hasText: 'Dinner' }).first(); const b = await el.boundingBox();
     await touch(line(b.x + 40, b.y + 12, b.x + 40, b.y + 130, 12), { hold: 700, step: 30 }); await sleep(500);
     const t = await notice(); const now = await top(); if (!/Dragging works/.test(t) || now !== was) throw new Error(t + was + ' ' + now);
+  });
+  await check('pinching changes the hour height around the fingers, and nothing else', async () => {
+    await p(() => { document.querySelectorAll('.notice').forEach((n) => n.remove()); window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('10:00'); }); await sleep(200);
+    const box = await page.locator('.vault-calendar-pane').boundingBox(); const mid = box.y + 300;
+    const look = () => p((y) => { const s = document.querySelector('.fc-timegrid-body').closest('.fc-scroller'); return { h: document.querySelector('.fc-timegrid-slot').offsetHeight, hour: (24 * (s.scrollTop + y - s.getBoundingClientRect().top)) / s.scrollHeight, ev: document.querySelector('.fc-timegrid-event').offsetHeight, scroll: s.scrollTop }; }, mid);
+    const pinch = async (a, b, hold = 0) => {
+      const at = (d) => [{ x: 180, y: mid - d / 2, id: 1 }, { x: 220, y: mid + d / 2, id: 2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(a).slice(0, 1) }); await sleep(30);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(a) }); await sleep(hold);
+      for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(a + ((b - a) * i) / 12) }); await sleep(16); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(200);
+    };
+    // Each event must sit beside its own hour, not only change height.
+    const drift = () => p(() => { const row = document.querySelector('.fc-timegrid-body').getBoundingClientRect().height / 48; return Math.max(...window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.getEvents().filter((e) => !e.allDay && e.start.toDateString() === new Date().toDateString()).map((e) => { const h = [...document.querySelectorAll('.fc-timegrid-event-harness')].find((q) => q.querySelector('.vault-calendar-title')?.textContent === e.title); return h ? Math.abs(h.offsetTop - (e.start.getHours() * 2 + e.start.getMinutes() / 30) * row) : 0; })); });
+    const drifts = [await drift()]; const frames = [];
+    const d0 = await state(); const x = await look(); await p(() => { window.worst = 0; const v = window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar; const f = v.setOption.bind(v); v.setOption = (...a) => { const t = performance.now(); f(...a); document.body.offsetHeight; window.worst = Math.max(window.worst, performance.now() - t); }; }); await pinch(100, 220, 600); const y = await look(); drifts.push(await drift()); await page.screenshot({ path: '/tmp/e2e/shots/phone-tall.png' });
+    await pinch(300, 20); await pinch(300, 20); const z = await look(); drifts.push(await drift()); frames.push(await p(() => window.worst)); await page.screenshot({ path: '/tmp/e2e/shots/phone-short.png' });
+    const saved = await p(() => window.app.loadLocalStorage('vault-calendar:slot')); const t = await notice(); const d1 = await state();
+    await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.build()); await sleep(200); const k = await look(); drifts.push(await drift());
+    await pinch(100, 220); 
+    if (y.h < 58 || Math.abs(y.hour - x.hour) > 0.1 || y.ev < x.ev * 1.8 || z.h > 14 || Math.abs(k.h - z.h) > 1 || !(Math.max(...drifts) <= 3 && drifts.every(Number.isFinite)) || t || days(d0, d1)) throw new Error(JSON.stringify([drifts, x, y, z, k, saved, t]));
+    return `${x.h} to ${y.h} to ${z.h} px, events within ${Math.max(...drifts).toFixed(1)} px of their hour, slowest step ${frames[0].toFixed()} ms`;
   });
   await check('tapping an event opens the sheet', async () => { await tap(page.locator('.fc-event', { hasText: 'Essay due' }).first()); await page.locator('.vault-calendar-sheet').waitFor(); await tap(page.locator('.vault-calendar-sheet .modal-close-button, .vault-calendar-sheet .modal-header-button').first()); await page.locator('.vault-calendar-sheet').waitFor({ state: 'detached' }); });
   await check('controls are at least 44 px', async () => { const small = await p(() => [...document.querySelectorAll('.vault-calendar button')].filter((b) => b.offsetParent && (b.offsetHeight < 44 || b.offsetWidth < 44)).map((b) => `${b.ariaLabel || b.textContent} ${b.offsetWidth}x${b.offsetHeight}`)); if (small.length) throw new Error(small.join(';')); });
@@ -84,6 +106,24 @@ if (phone) {
     const at = () => p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.getEvents().find((e) => e.title === 'Club meeting').start.getHours());
     const x = await at(); await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' }); await p(() => window.dispatchEvent(new Event('focus'))); await sleep(500); const y = await at();
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' }); await p(() => window.dispatchEvent(new Event('focus'))); await sleep(500); if (x !== 13 || y !== 10) throw new Error(`${x} ${y}`);
+  });
+}
+await check("today's date sits in a true circle that holds it", async () => {
+  const sizes = {};
+  for (const v of phone ? ['timeGridDay'] : ['timeGridWeek', 'dayGridMonth']) {
+    await page.locator(`[data-view=${v}]`).click(); await page.getByRole('button', { name: 'Today', exact: true }).click(); await sleep(200);
+    for (const [k, r] of Object.entries(await p(() => Object.fromEntries(['.vault-calendar-strip .is-today > span', '.vault-calendar-mini .is-today > span', '.fc-day-today .vault-calendar-heading-number', '.fc-daygrid-day.fc-day-today .fc-daygrid-day-number'].flatMap((s) => { const e = document.querySelector(`.vault-calendar ${s}`); if (!e) return []; const b = e.getBoundingClientRect(); const t = document.createRange(); t.selectNodeContents(e); const c = t.getBoundingClientRect(); const parent = e.parentElement.getBoundingClientRect(); return [[s, [b.width, b.height, c.width, (b.left + b.right - c.left - c.right) / 2, b.top >= parent.top - 1 && b.bottom <= parent.bottom + 1]]]; }))))) sizes[k] = r;
+    await page.screenshot({ path: `/tmp/e2e/shots/today-${phone ? 'phone' : v}.png` });
+  }
+  const bad = Object.entries(sizes).filter(([, [w, h, text, off, inside]]) => Math.abs(w - h) > 0.5 || text > w - 4 || Math.abs(off) > 1 || !inside);
+  if (bad.length || Object.keys(sizes).length !== (phone ? 1 : 3)) throw new Error(JSON.stringify(sizes));
+});
+if (phone) {
+  await check('the Home Screen link opens the calendar', async () => { await p(() => window.app.workspace.getLeavesOfType('vault-calendar').forEach((l) => l.detach())); await p(() => window.OBS_ACT({ action: 'vault-calendar-open' })); await page.locator('.fc-event').first().waitFor(); });
+  await check("one tap on Obsidian's bar opens the calendar", async () => {
+    const id = await p(() => window.app.workspace.leftRibbon.items.find((i) => i.title === 'Open calendar').id);
+    await p((v) => window.app.vault.setConfig('mobileQuickRibbonItem', v), id); await p(() => window.app.workspace.getLeavesOfType('vault-calendar').forEach((l) => l.detach())); await sleep(300);
+    await tap(page.locator('.mobile-navbar-action').last()); await page.locator('.fc-event').first().waitFor(); await page.screenshot({ path: '/tmp/e2e/shots/phone-quick.png' });
   });
 }
 await check('a day with 30 overlapping events', async () => {
@@ -131,6 +171,8 @@ await check('no write was sent to Google, and no token or event is in the vault'
   if (writes.length || leaks.length) throw new Error(JSON.stringify([writes, leaks]));
 });
 await check('turning the plugin off removes the view and its timers', async () => { await p(() => window.app.plugins.disablePlugin('vault-calendar')); const n = await p(() => { const k = window.net.log.length; window.dispatchEvent(new Event('focus')); return new Promise((r) => setTimeout(() => r(window.net.log.length - k), 500)); }); if (n || await page.locator('.vault-calendar').count()) throw new Error(String(n)); });
-console.log(phone ? 'PHONE' : 'MAC', 'failed', failed, 'errors', a.errors.filter((e) => !/ERR_TUNNEL|ERR_INTERNET|Failed to load resource/.test(e)));
+const errors = a.errors.filter((e) => !/ERR_TUNNEL|ERR_INTERNET|Failed to load resource/.test(e));
+if (errors.length) failed++;
+console.log(phone ? 'PHONE' : 'MAC', 'failed', failed, 'errors', errors);
 a.close();
 process.exit(failed ? 1 : 0);
