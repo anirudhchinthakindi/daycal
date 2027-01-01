@@ -1,5 +1,6 @@
 // Stands in for the `obsidian` module in the test build: the real app, except that network calls go to a fake Google.
 import { FakeCalendar, plusDays, wall } from '../fake-calendar';
+import { FakeICloud } from '../fake-icloud';
 declare const require: (id: string) => Record<string, unknown>;
 declare const module: { exports: unknown };
 
@@ -51,16 +52,31 @@ for (let i = 0; i < 400; i++) add(['events', 'tasks', 'important'][i % 3] as str
 add('events', 'Museum tour', -2000, '10:00', '11:00');
 add('hidden', 'Old final exam', -200, '10:00', '12:00');
 
-const net = { offline: false, latency: 60, cal, log: [] as string[] };
-(window as unknown as { net: typeof net }).net = net;
+const apple = new FakeICloud();
+apple.login.password = 'abcd-efgh-ijkl-mnop';
+apple.folder('home', { title: 'Home', color: '#34AADCFF', order: 1 });
+apple.folder('events', { title: 'Events', color: '#CC73E1FF', order: 2 });
+apple.folder('check', { title: 'DayCal Test', color: '#A2845EFF', order: 3 });
+const file = (id: string, title: string, date: string, from: string, to: string, ...more: string[]) =>
+	apple.put('home', `${id}.ics`, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Apple Inc.//iOS 26//EN', 'BEGIN:VEVENT', `UID:${id}`, `SUMMARY:${title}`, 'DTSTAMP:20261201T000000Z', `DTSTART:${new Date(wall(date, from)).toISOString().replace(/[-:]|\.000/g, '')}`, `DTEND:${new Date(wall(date, to)).toISOString().replace(/[-:]|\.000/g, '')}`, ...more, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'));
+file('DENTIST', 'Dentist', day(0), '19:30', '20:00', 'X-APPLE-KEEP:1', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT1H', 'END:VALARM');
+file('FAMILY', 'Family dinner', day(0), '21:00', '22:00', 'ORGANIZER:mailto:sam@example.com', 'ATTENDEE;CN=Sam:mailto:sam@example.com', 'ATTENDEE;CN=Me:mailto:me@example.com');
+
+const fresh = { offline: false, latency: 60, cal, apple, log: [] as string[] };
+/** Google outlives a restart of the plugin. */
+const net = ((window as unknown as { net?: typeof fresh }).net ??= fresh);
 
 const requestUrl = async (r: { url: string; method?: string; headers?: Record<string, string>; body?: string }) => {
 	await new Promise((done) => setTimeout(done, net.latency));
 	if (net.offline) throw new Error('net::ERR_INTERNET_DISCONNECTED');
 	const url = new URL(r.url);
 	net.log.push(`${r.method ?? 'GET'} ${url.hostname}${url.pathname}`);
+	if (url.hostname.endsWith('.icloud.com')) return net.apple.handle(r);
 	if (url.hostname === 'oauth2.googleapis.com') return { status: 200, text: JSON.stringify({ access_token: 'x', expires_in: 3600, scope: 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly' }) };
 	if (url.pathname.endsWith('/calendarList')) return { status: 200, text: JSON.stringify({ items: calendars }) };
-	return cal.handle({ ...r, method: r.method ?? 'GET' });
+	return net.cal.handle({ ...r, method: r.method ?? 'GET' });
 };
-module.exports = { ...require('obsidian-app'), requestUrl };
+const app = require('obsidian-app') as { Platform: unknown };
+/** Lets a check pretend to be on a Mac. */
+(window as unknown as { platform: unknown }).platform = app.Platform;
+module.exports = { ...app, requestUrl };

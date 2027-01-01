@@ -1,8 +1,8 @@
 import { type App, FuzzySuggestModal, MarkdownView, Menu, moment, normalizePath, Notice, setIcon, TFile } from 'obsidian';
-import { button } from './checklist';
-import { choose } from './dialogs';
-import { cleanTitle, type EventLink, fillTemplate, parseLink, sameEvent } from './link';
-import { type CalEvent, dayKey, toDate } from './model';
+import { button } from './ui/checklist';
+import { choose } from './ui/dialogs';
+import { cleanTitle, type EventLink, fillTemplate, parseLink, sameEvent } from './data/link';
+import { type CalEvent, dayKey, toDate } from './data/model';
 
 /** The property that ties a note to an event, as `calendar ID/event ID`. It is the only place a link is kept. */
 const KEY = 'event';
@@ -143,12 +143,12 @@ export class EventNotes {
 			for (const props of Array.from(view.contentEl.querySelectorAll<HTMLElement>('.metadata-container'))) {
 				if (props.closest('.markdown-embed')) continue;
 				const next = props.nextElementSibling;
-				const shown = next?.hasClass('vault-calendar-note-link') ? (next as HTMLElement) : null;
+				const shown = next?.hasClass('daycal-note-link') ? (next as HTMLElement) : null;
 				const key = value ? `${value.calendarId}/${value.id}` : '';
 				if (shown?.dataset.event === key) continue;
 				shown?.remove();
 				if (!value) continue;
-				const row = createDiv({ cls: 'vault-calendar-note-link', attr: { 'data-event': key } });
+				const row = createDiv({ cls: 'daycal-note-link', attr: { 'data-event': key } });
 				const b = button(row, { attr: { 'aria-label': 'Open this event in the calendar' } });
 				setIcon(b.createSpan(), 'calendar-range');
 				b.createSpan({ text: 'Open in calendar' });

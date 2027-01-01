@@ -1,7 +1,7 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
 import { app, local, when } from './edit-helpers';
-import { cleanTitle, fillTemplate, joinId, parseLink, plannedAt, sameEvent, splitId } from '../src/link';
+import { cleanTitle, fillTemplate, joinId, parseLink, plannedAt, sameEvent, splitId } from '../src/data/link';
 
 test('a link is read only when it has a calendar and an event', () => {
 	deepEqual(parseLink('abc@group.calendar.google.com/e1_20270104T150000Z'), { calendarId: 'abc@group.calendar.google.com', id: 'e1_20270104T150000Z' });

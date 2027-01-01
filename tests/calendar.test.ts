@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, toDate } from '../src/model';
-import { matches, matchesEvent, rank, snippet, words } from '../src/search';
+import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, toDate } from '../src/data/model';
+import { matches, matchesEvent, rank, snippet, words } from '../src/data/search';
 import { wall } from './fake-calendar';
 import { ev, setup } from './helpers';
 
@@ -181,7 +181,7 @@ test('plain text keeps its line breaks, signs and blank lines', () => {
 });
 
 test('HTML in a description never comes out as HTML or an unsafe address', () => {
-	const bad = '<img src=x onerror=alert(1)><script>alert(1)</script><a href="javascript:alert(1)">a</a><a href="data:text/html,x">b</a><a href="obsidian://vault-calendar?code=1">c</a><style>*{}</style><iframe src="https://x.y">';
+	const bad = '<img src=x onerror=alert(1)><script>alert(1)</script><a href="javascript:alert(1)">a</a><a href="data:text/html,x">b</a><a href="obsidian://daycal?code=1">c</a><style>*{}</style><iframe src="https://x.y">';
 	const pieces = parseDescription(bad).flatMap((l) => l.pieces);
 	assert.equal(pieces.map((p) => p.text).join(''), 'abc');
 	assert.ok(pieces.every((p) => !p.href));

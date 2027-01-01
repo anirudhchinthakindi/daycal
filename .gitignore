@@ -2,3 +2,10 @@ node_modules/
 tests/.out/
 main.js
 local.json
+
+# Notes of settings and build leftovers
+data.json
+*.map
+.DS_Store
+.vscode
+.idea

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cancelled } from '../src/edit';
-import { newEventId } from '../src/google';
-import { addLink, fromPlain, hasFormatting, parseDescription, setTick, toPlain } from '../src/model';
-import { fitUntil, moveRule, readRepeat, repeatText, restOf, skipped, writeRepeat } from '../src/repeat';
-import { liveChecks } from '../src/livecheck';
+import { Cancelled } from '../src/google/edit';
+import { newEventId } from '../src/google/google';
+import { addLink, fromPlain, hasFormatting, parseDescription, setTick, toPlain } from '../src/data/model';
+import { fitUntil, moveRule, readRepeat, repeatText, restOf, skipped, writeRepeat } from '../src/data/repeat';
+import { liveChecks } from '../src/google/livecheck';
 import { app, FROM, NY, t, TO, when } from './edit-helpers';
 
 const tuesdays = ['01-05', '01-12', '01-19', '01-26', '02-02', '02-09', '02-16', '02-23'];
@@ -305,7 +305,7 @@ test('a refresh that started before a change can\'t bring the old version back',
 	assert.deepEqual(a.screen(), ['a 2027-01-06 11:00 Talk']);
 });
 
-test('view-only calendars, other people\'s events and being offline are locked, with a reason', async () => {
+test('view-only calendars, other people\'s events are locked, with a reason', async () => {
 	const a = app();
 	a.state.calendars.push({ id: 'real', summary: 'Real', accessRole: 'owner', selected: true }, { id: 'hol', summary: 'Holidays', accessRole: 'reader', selected: true });
 	a.cal.add('a', { id: 'x1', summary: 'Mine', start: t('2027-01-05', '09:00'), end: t('2027-01-05', '10:00') }, { id: 'x2', summary: 'Theirs', start: t('2027-01-05', '09:00'), end: t('2027-01-05', '10:00'), organizer: { self: false } });
@@ -315,9 +315,6 @@ test('view-only calendars, other people\'s events and being offline are locked, 
 	assert.match(a.store.locked(a.shown('Theirs')[0] as never), /organizer/);
 	assert.match(a.store.lockedCalendar('real'), /test calendars/);
 	assert.match(a.store.lockedCalendar('hol'), /only view/);
-	a.state.offline = true;
-	await a.refresh().catch(() => {});
-	assert.match(a.store.locked(a.shown('Mine')[0] as never), /internet/);
 });
 
 test('repeat rules: read, write, describe and move', () => {

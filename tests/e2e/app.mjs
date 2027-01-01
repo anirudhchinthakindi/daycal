@@ -1,6 +1,6 @@
 // Runs the real Obsidian app on a throwaway vault, with the test build of the plugin.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire('/opt/node-tools/node_modules/')('playwright');
 
@@ -14,8 +14,11 @@ export async function launch({ port = 9333, width = 1280, height = 800, phone = 
   const config = `${dir}/config/obsidian`;
   mkdirSync(`${vault}/.obsidian`, { recursive: true });
   mkdirSync(config, { recursive: true });
-  execFileSync(process.execPath, ['tests/e2e/build.mjs', `${vault}/.obsidian/plugins/vault-calendar`]);
-  writeFileSync(`${vault}/.obsidian/community-plugins.json`, '["vault-calendar"]');
+  execFileSync(process.execPath, ['tests/e2e/build.mjs', `${vault}/.obsidian/plugins/daycal`]);
+  // BESIDE is the folder of another plugin to run next to this one.
+  const beside = process.env.BESIDE && JSON.parse(readFileSync(`${process.env.BESIDE}/manifest.json`, 'utf8')).id;
+  if (beside) cpSync(process.env.BESIDE, `${vault}/.obsidian/plugins/${beside}`, { recursive: true });
+  writeFileSync(`${vault}/.obsidian/community-plugins.json`, JSON.stringify(['daycal', ...(beside ? [beside] : [])]));
   writeFileSync(`${config}/obsidian.json`, JSON.stringify({ vaults: { e2e: { path: vault, ts: 1, open: true } }, updateDisabled: true }));
   const app = spawn('xvfb-run', ['-a', '-s', `-screen 0 ${width}x${height}x24`, APP, '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`], {
     detached: true, stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: `${dir}/config`, TZ: 'America/New_York', LANG: 'en_US.UTF-8' },
@@ -53,13 +56,13 @@ export async function launch({ port = 9333, width = 1280, height = 800, phone = 
     await metrics();
   }
   const signIn = () => page.evaluate(async () => {
-    const p = window.app.plugins.plugins['vault-calendar'];
+    const p = window.app.plugins.plugins['daycal'];
     await p.auth.adopt({ clientId: 'c', clientSecret: 's', refreshToken: 'r', signedInAt: Date.now() });
     p.rebuild();
   });
-  await page.evaluate(async () => { await window.app.plugins.setEnable(true); await window.app.plugins.enablePlugin('vault-calendar'); });
-  await page.waitForFunction(() => window.app.plugins.plugins['vault-calendar']?.store);
-  const open = () => page.evaluate(async () => { await window.app.plugins.plugins['vault-calendar'].openCalendar(); });
+  await page.evaluate(async () => { await window.app.plugins.setEnable(true); await window.app.plugins.enablePlugin('daycal'); });
+  await page.waitForFunction(() => window.app.plugins.plugins['daycal']?.store);
+  const open = () => page.evaluate(async () => { await window.app.plugins.plugins['daycal'].openCalendar(); });
   return { page, cdp, errors, signIn, open, close, ready, vault };
 }
 export const theme = (page, dark) => page.evaluate((d) => window.app.changeTheme(d ? 'obsidian' : 'moonstone'), dark);

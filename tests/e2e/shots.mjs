@@ -25,7 +25,7 @@ try {
     await page.getByPlaceholder('Search events').fill('museum');
     await sleep(1200);
     await shot(`search-${t}`);
-    await page.locator('.vault-calendar-result', { hasText: 'Museum tour' }).click();
+    await page.locator('.daycal-result', { hasText: 'Museum tour' }).click();
     await shot(`search-open-${t}`);
     await page.getByText('Back to results').click();
     await shot(`search-back-${t}`);

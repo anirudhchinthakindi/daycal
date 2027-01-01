@@ -1,4 +1,4 @@
-Parts of src/auth.ts, src/google.ts and src/crypto.ts are adapted from Google Calendar Tasks Sync
+Parts of src/google/auth.ts, src/google/google.ts and src/google/crypto.ts are adapted from Google Calendar Tasks Sync
 (https://github.com/PubCyBerry/obsidian-google-cal-sync) under this license:
 
 MIT License
@@ -25,4 +25,5 @@ SOFTWARE.
 
 The QR code generator, qrcode-generator, is Copyright (c) 2009 Kazuhiko Arase, under the MIT License.
 FullCalendar is Copyright (c) 2021 Adam Shaw, and Preact is Copyright (c) 2015-present Jason Miller, both under the MIT License.
-The calendar color table in src/model.ts is from Google Calendar Tasks Sync.
+The calendar color table in src/data/model.ts is from Google Calendar Tasks Sync.
+ical.js, which reads and writes iCloud's event files, is under the Mozilla Public License 2.0. It is used unchanged, and its source is at https://github.com/kewisch/ical.js.
