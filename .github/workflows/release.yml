@@ -1,4 +1,5 @@
-# Pushing a tag such as 0.5.0 builds the plugin and drafts a release with the three files Obsidian installs.
+# Publishing a release on GitHub with a new tag such as 0.5.0 builds the plugin and adds the three files Obsidian installs.
+# Pushing only the tag drafts a release with them.
 name: Release
 on:
   push:
@@ -27,7 +28,12 @@ jobs:
             main.js
             manifest.json
             styles.css
-      - name: Draft the release
+      - name: Add the files to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --draft main.js manifest.json styles.css
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber main.js manifest.json styles.css
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --draft main.js manifest.json styles.css
+          fi
