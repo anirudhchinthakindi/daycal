@@ -1,10 +1,12 @@
-import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { debounce, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
 import { Editor } from './edit';
 import { type CalendarEntry, GoogleCalendar } from './google';
+import type { EventLink } from './link';
 import { liveChecks, type Result } from './livecheck';
 import { WRITABLE_CALENDARS } from './local';
+import { EventNotes } from './notes';
 import { EventStore } from './store';
 import { CalendarView, ICON, VIEW_TYPE } from './view';
 
@@ -13,6 +15,10 @@ interface Settings {
 	weekStart: number;
 	/** An IANA name, shown as a second hour column on the Mac. */
 	secondZone: string;
+	/** Where new event notes go. */
+	noteFolder: string;
+	/** A note to start them from, or empty. */
+	noteTemplate: string;
 }
 
 /** Notes a "this and following" change while it's being made, in case the app is closed halfway. */
@@ -24,27 +30,52 @@ export default class VaultCalendar extends Plugin {
 	google!: GoogleCalendar;
 	store!: EventStore;
 	editor!: Editor;
-	settings: Settings = { weekStart: 1, secondZone: '' };
+	notes!: EventNotes;
+	settings: Settings = { weekStart: 1, secondZone: '', noteFolder: 'Library/Event Notes', noteTemplate: '' };
 
 	async onload(): Promise<void> {
 		this.auth = new Auth(this.app);
 		this.google = new GoogleCalendar((force) => this.auth.token(force));
 		this.store = new EventStore(this.app, this.google);
+		this.notes = new EventNotes(this.app, this.settings);
 		this.editor = new Editor(
 			this.google,
 			this.store,
 			{ load: () => this.app.loadLocalStorage(SPLIT), save: (v) => this.app.saveLocalStorage(SPLIT, v) },
 			() => this.views().forEach((v) => v.refresh()),
+			(calendarId, to) => this.notes.relink(calendarId, to),
 		);
-		// Only these two preferences are kept in the vault.
+		// Only these preferences are kept in the vault.
 		const saved = (await this.loadData()) as Partial<Settings> | null;
 		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
 		if (isZone(saved?.secondZone)) this.settings.secondZone = saved?.secondZone as string;
+		for (const key of ['noteFolder', 'noteTemplate'] as const) if (typeof saved?.[key] === 'string') this.settings[key] = saved[key];
 		this.registerView(VIEW_TYPE, (leaf) => new CalendarView(leaf, this));
 		this.addRibbonIcon(ICON, 'Open calendar', () => void this.openCalendar());
 		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
 		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
 		this.addCommand({ id: 'create', name: 'Create event', icon: 'plus', callback: async () => (await this.openCalendar())?.create() });
+		this.addCommand({
+			id: 'open-event',
+			name: 'Open the event of this note',
+			icon: 'calendar-range',
+			checkCallback: (checking) => {
+				const link = this.notes.linkOf(this.app.workspace.getActiveFile());
+				if (link && !checking) void this.openEvent(link);
+				return !!link;
+			},
+		});
+		const { metadataCache, vault, workspace } = this.app;
+		const draw = debounce(() => {
+			this.notes.showLinks((link) => void this.openEvent(link));
+			for (const v of this.views()) v.notesChanged();
+		}, 100);
+		this.registerEvent(metadataCache.on('changed', draw));
+		this.registerEvent(vault.on('rename', draw));
+		this.registerEvent(vault.on('delete', draw));
+		this.registerEvent(workspace.on('layout-change', draw));
+		this.registerEvent(workspace.on('file-open', draw));
+		this.register(() => activeDocument.querySelectorAll('.vault-calendar-note-link').forEach((el) => el.remove()));
 		this.addSettingTab(new SignInTab(this));
 		// For a Home Screen shortcut: obsidian://vault-calendar-open?vault=…
 		this.registerObsidianProtocolHandler(`${PROTOCOL}-open`, () => void this.openCalendar());
@@ -71,6 +102,10 @@ export default class VaultCalendar extends Plugin {
 		if (!open) await leaf.setViewState({ type: VIEW_TYPE, active: true });
 		await workspace.revealLeaf(leaf);
 		return leaf.view instanceof CalendarView ? leaf.view : null;
+	}
+
+	private async openEvent(link: EventLink): Promise<void> {
+		await (await this.openCalendar())?.openLink(link);
 	}
 
 	openSettings(): void {
@@ -131,6 +166,7 @@ class SignInTab extends PluginSettingTab {
 			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
 		}
 		this.showPreferences();
+		this.showNotes();
 		if (login && this.calendars.length) {
 			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
 			const list = containerEl.createEl('ul');
@@ -171,6 +207,23 @@ class SignInTab extends PluginSettingTab {
 					void this.plugin.saveSettings();
 				});
 			});
+	}
+
+	private showNotes(): void {
+		const { settings } = this.plugin;
+		const save = (key: 'noteFolder' | 'noteTemplate') => (v: string) => {
+			settings[key] = v.trim();
+			void this.plugin.saveData(settings);
+		};
+		new Setting(this.containerEl).setName('Event notes').setHeading();
+		new Setting(this.containerEl)
+			.setName('Folder for new notes')
+			.setDesc('Made the first time you create a note from an event.')
+			.addText((t) => t.setPlaceholder('Top of the vault').setValue(settings.noteFolder).onChange(save('noteFolder')));
+		new Setting(this.containerEl)
+			.setName('Template')
+			.setDesc('The path of a note to start from. {{title}}, {{date}} and {{time}} are filled in from the event.')
+			.addText((t) => t.setPlaceholder('None').setValue(settings.noteTemplate).onChange(save('noteTemplate')));
 	}
 
 	hide(): void {

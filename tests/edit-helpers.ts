@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { type Ask, Editor, type Scope } from '../src/edit';
+import type { EventLink } from '../src/link';
 import type { Send } from '../src/google';
 import type { CalEvent } from '../src/model';
 import { wall } from './fake-calendar';
@@ -29,7 +30,14 @@ export function app() {
 	};
 	let note: unknown = null;
 	const journal = { load: () => note, save: (v: unknown) => void (note = JSON.parse(JSON.stringify(v))) };
-	const editor = new Editor(s.google, s.store, journal, () => {});
+	/** Stands in for notes: what each one is linked to. */
+	const notes: Array<{ calendarId: string; id: string }> = [];
+	const relink = async (calendarId: string, to: (id: string) => EventLink | null) => {
+		const before = notes.map((n) => ({ ...n }));
+		for (const n of notes) if (n.calendarId === calendarId) Object.assign(n, to(n.id));
+		return async () => void notes.forEach((n, i) => Object.assign(n, before[i]));
+	};
+	const editor = new Editor(s.google, s.store, journal, () => {}, relink);
 	const refresh = () => s.store.refresh(FROM, TO);
 	const shown = (title?: string) => s.store.events(FROM, TO).filter((e) => !title || e.title === title).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
 	const on = (date: string, title?: string) => shown(title).find((e) => localDay(e.start) === date) as CalEvent;
@@ -43,7 +51,7 @@ export function app() {
 	};
 	const weekly = (id = 'class', more: object = {}, rule = 'RRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=8') =>
 		s.cal.add('a', { id, summary: 'Class', start: t('2027-01-05', '09:00'), end: t('2027-01-05', '10:00'), recurrence: [rule], ...more } as never);
-	return { ...s, ask, asked, answers, editor, journal, refresh, shown, on, google_: google, screen, settled, weekly };
+	return { ...s, notes, ask, asked, answers, editor, journal, refresh, shown, on, google_: google, screen, settled, weekly };
 }
 export const local = (iso: string) => {
 	const d = new Date(iso);

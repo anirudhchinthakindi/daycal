@@ -231,7 +231,7 @@ function waitForCode(clientId: string, challenge: string, state: string): Promis
 			const code = url.searchParams.get('code');
 			res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', Connection: 'close' });
 			res.end(
-				`<!doctype html><title>Obsidian Calendar</title><body style="font-family:system-ui;padding:2em"><h2>${
+				`<!doctype html><title>DayCal</title><body style="font-family:system-ui;padding:2em"><h2>${
 					code ? 'Google sent you back. Return to Obsidian to finish.' : 'Sign-in was cancelled.'
 				}</h2>`,
 			);

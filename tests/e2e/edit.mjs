@@ -132,6 +132,63 @@ await check('choosing another calendar moves the same event, and Undo brings it 
   is((await one('Darkroom session')).calendar, 'events');
   await reset();
 });
+await check('pressing a field opens it ready to type, and links, boxes and text selection still work', async () => {
+  const f = page.locator(area); const focused = () => p(() => { const e = document.activeElement; return [e.getAttribute('aria-label') ?? e.closest('label')?.textContent?.trim() ?? e.tagName, e.value]; });
+  await scrollTo('07:00'); await openEvent('Darkroom session'); await sleep(400);
+  await f.locator('h2').click({ position: { x: 4, y: 8 } }); await f.locator('form').waitFor(); is((await focused())[1], 'Darkroom session', 'title');
+  if (!phone) { await page.keyboard.type('X'); is((await focused())[1].indexOf('X') < 3, true, 'cursor where pressed'); await page.keyboard.press('Backspace'); }
+  const n = await writes(); await button('Cancel').click(); await answer('Discard').catch(() => {}); await f.locator('.vault-calendar-when').waitFor(); await sleep(400);
+  await f.locator('.vault-calendar-when').click(); await f.locator('form').waitFor(); is((await focused())[1], '08:00', 'time'); await button('Cancel').click(); await f.locator('.vault-calendar-when').waitFor(); await sleep(400);
+  await f.locator('.vault-calendar-line').filter({ hasText: 'Email the draft' }).locator('span').first().click(); await f.locator('form').waitFor(); is((await focused())[1], 'Email the draft', 'line'); await button('Cancel').click(); await f.locator('.vault-calendar-when').waitFor(); await sleep(400);
+  await button('+ Location').click(); await f.locator('form').waitFor(); await page.keyboard.type('Room 4'); is((await focused())[1], 'Room 4', 'location');
+  await button('Save').click(); await settle(); is((await one('Darkroom session')).location, 'Room 4'); is(await writes(), n + 1, 'writes');
+  if (!phone) {
+    const b = await f.locator('.vault-calendar-line').first().boundingBox(); await page.mouse.move(b.x + 2, b.y + 8); await page.mouse.down(); await page.mouse.move(b.x + 90, b.y + 8, { steps: 6 }); await page.mouse.up(); await sleep(200);
+    is(await f.locator('form').count(), 0, 'selecting text opened the form'); await p(() => getSelection().removeAllRanges());
+    await f.locator('.vault-calendar-when').focus(); await page.keyboard.press('Enter'); await f.locator('form').waitFor();
+  }
+  await reset();
+});
+const files = (path) => p((x) => window.app.vault.getMarkdownFiles().map((f) => f.path).filter((f) => f.startsWith(x)).sort(), path);
+const read = (path) => p((x) => window.app.vault.adapter.read(x), path);
+const pick = async (name) => { await page.locator('.menu-item', { hasText: name }).first().click(); await sleep(700); };
+const today = await p(() => window.moment().format('YYYY-MM-DD'));
+await check('a note is made from an event, follows it to another calendar, and leads back to it', async () => {
+  await p(async () => { const { vault, plugins } = window.app; await vault.createFolder('Templates'); await vault.create('Templates/Event.md', '---\ntags: [event]\n---\n# {{title}}\n{{date}} {{time}}\n'); plugins.plugins['vault-calendar'].settings.noteTemplate = 'Templates/Event'; });
+  await scrollTo('07:00'); await openEvent('Darkroom session'); const { id } = await one('Darkroom session');
+  const n = await writes(); await button('+ Note').click(); await sleep(300); await shot('note-menu'); await pick('New note');
+  const path = `Library/Event Notes/Darkroom session ${today}.md`; is(await files('Library'), [path]); is(await writes(), n, 'Google was changed');
+  is(await read(path), `---\ntags:\n  - event\nevent: events/${id}\n---\n# Darkroom session\n${today} 08:00\n`);
+  const back = page.locator('.workspace-leaf.mod-active .vault-calendar-note-link button').filter({ visible: true }).first(); await back.waitFor(); await sleep(300); await shot('note');
+  await back.click(); await sleep(700); await page.locator(`${area} h2`, { hasText: 'Darkroom session' }).waitFor(); await shot('note-event');
+  await page.locator(area).locator('.vault-calendar-note', { hasText: 'Darkroom session' }).waitFor(); is(await button('+ Note').count(), 0);
+  await page.locator(area).getByLabel('Calendar', { exact: true }).selectOption({ label: 'Assignments' }); await settle(); is(/event: (.*)/.exec(await read(path))[1], `tasks/${id}`);
+  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click(); await settle(); is(/event: (.*)/.exec(await read(path))[1], `events/${id}`);
+  await reset(); await openEvent('Darkroom session');
+  await p(async (x) => { const f = window.app.vault.getAbstractFileByPath(x); await window.app.fileManager.renameFile(f, 'Moved.md'); }, path); await sleep(500); await page.locator(area).locator('.vault-calendar-note', { hasText: 'Moved' }).waitFor();
+  await p(async (v) => void (await window.app.vault.create('Twin.md', `---\nevent: ${v}\n---\n`)), `events/${id}`); await sleep(600); is((await page.locator(area).locator('.vault-calendar-note').allInnerTexts()).map((t) => t.trim()).sort(), ['Moved', 'Twin']); await shot('two-notes');
+  await page.locator(area).locator('.vault-calendar-note', { hasText: 'Moved' }).click(); await sleep(500); is(await p(() => window.app.workspace.getActiveFile()?.path), 'Moved.md'); is(await page.locator('.vault-calendar-sheet').count(), 0);
+  await a.open(); await reset();
+});
+await check('a repeating event can have a note for one date and one for every date, and an existing note can be linked', async () => {
+  await p(async () => { await window.app.vault.create('Old lab notes.md', 'Untouched body\n'); window.app.plugins.plugins['vault-calendar'].settings.noteTemplate = ''; });
+  await scrollTo('12:30'); await openEvent('Club meeting'); const n = await writes();
+  await button('+ Note').click(); await sleep(200); await pick('New note for every date'); await a.open(); await openEvent('Club meeting');
+  await page.locator(area).locator('.vault-calendar-note', { hasText: 'Every date' }).waitFor();
+  await button('+ Note').click(); await sleep(200); is(await page.locator('.menu-item', { hasText: 'every date' }).count(), 0); await pick('Link an existing note'); await page.locator('.prompt-input').fill('Old lab'); await page.keyboard.press('Enter'); await sleep(300); await answer('This date'); await sleep(600);
+  const { id } = await one('Club meeting'); const text = await read('Old lab notes.md'); if (!new RegExp(`^---\nevent: lab/${id}_\\d{8}T\\d{6}Z\n---\nUntouched body\n$`).test(text)) throw new Error(text);
+  is((await page.locator(area).locator('.vault-calendar-note').count()), 2); is(await writes(), n, 'Google was changed'); await reset();
+});
+await check('deleting an event keeps its note, and the note says the event is gone', async () => {
+  const before = await read('Moved.md'); await p(() => window.app.vault.adapter.remove('Twin.md')); await sleep(300);
+  await p(() => { const e = window.net.cal; e.add('events', { id: 'gone', summary: 'Short lived', start: { dateTime: new Date(new Date().setHours(9, 0, 0, 0)).toISOString() }, end: { dateTime: new Date(new Date().setHours(10, 0, 0, 0)).toISOString() } }); window.app.workspace.getLeavesOfType('vault-calendar')[0].view.refresh(); }); await settle();
+  await p(async () => void (await window.app.vault.create('Gone.md', '---\nevent: events/gone\n---\nKeep me\n'))); await scrollTo('08:00'); await openEvent('Short lived'); await button('Delete').click(); await answer('Delete'); await settle();
+  is(await read('Gone.md'), '---\nevent: events/gone\n---\nKeep me\n'); is(await read('Moved.md'), before);
+  await p(async () => { const { workspace, vault } = window.app; await workspace.getLeaf('tab').openFile(vault.getAbstractFileByPath('Gone.md')); }); await sleep(600);
+  await page.locator('.workspace-leaf.mod-active .vault-calendar-note-link button').filter({ visible: true }).first().click(); await page.locator('.notice', { hasText: 'isn\'t in Google Calendar anymore' }).waitFor({ state: 'attached' });
+  // On the phone a message covers the sheet's close button for a few seconds.
+  await p(() => document.querySelectorAll('.notice').forEach((n) => n.remove())); await reset();
+});
 await check('closing a changed form asks first, and Keep editing keeps the text', async () => {
   await openEvent('Darkroom session');
   await button('Edit').click();
