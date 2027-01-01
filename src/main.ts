@@ -1,7 +1,9 @@
 import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
-import { type CalendarEntry, GoogleCalendar, newEventId } from './google';
+import { Editor } from './edit';
+import { type CalendarEntry, GoogleCalendar } from './google';
+import { liveChecks, type Result } from './livecheck';
 import { WRITABLE_CALENDARS } from './local';
 import { EventStore } from './store';
 import { CalendarView, ICON, VIEW_TYPE } from './view';
@@ -13,18 +15,27 @@ interface Settings {
 	secondZone: string;
 }
 
+/** Notes a "this and following" change while it's being made, in case the app is closed halfway. */
+const SPLIT = 'vault-calendar:split';
 const CODE_VISIBLE_MS = 60_000;
 
 export default class VaultCalendar extends Plugin {
 	auth!: Auth;
 	google!: GoogleCalendar;
 	store!: EventStore;
+	editor!: Editor;
 	settings: Settings = { weekStart: 1, secondZone: '' };
 
 	async onload(): Promise<void> {
 		this.auth = new Auth(this.app);
 		this.google = new GoogleCalendar((force) => this.auth.token(force));
 		this.store = new EventStore(this.app, this.google);
+		this.editor = new Editor(
+			this.google,
+			this.store,
+			{ load: () => this.app.loadLocalStorage(SPLIT), save: (v) => this.app.saveLocalStorage(SPLIT, v) },
+			() => this.views().forEach((v) => v.refresh()),
+		);
 		// Only these two preferences are kept in the vault.
 		const saved = (await this.loadData()) as Partial<Settings> | null;
 		if ([0, 1, 6].includes(saved?.weekStart ?? -1)) this.settings.weekStart = saved?.weekStart as number;
@@ -33,11 +44,20 @@ export default class VaultCalendar extends Plugin {
 		this.addRibbonIcon(ICON, 'Open calendar', () => void this.openCalendar());
 		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
 		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
+		this.addCommand({ id: 'create', name: 'Create event', icon: 'plus', callback: async () => (await this.openCalendar())?.create() });
 		this.addSettingTab(new SignInTab(this));
 		// For a Home Screen shortcut: obsidian://vault-calendar-open?vault=…
 		this.registerObsidianProtocolHandler(`${PROTOCOL}-open`, () => void this.openCalendar());
 		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
+	}
+
+	private line: Promise<unknown> = Promise.resolve();
+	/** Makes one change at a time, so each starts from what the last one left. */
+	inTurn<T>(action: () => Promise<T>): Promise<T> {
+		const next = this.line.then(action);
+		this.line = next.catch(() => {});
+		return next;
 	}
 
 	private views(): CalendarView[] {
@@ -90,9 +110,8 @@ class SignInTab extends PluginSettingTab {
 	private pasted = '';
 	private status = '';
 	private calendars: CalendarEntry[] = [];
-	private testEventId = '';
+	private results: Result[] = [];
 	/** Kept until Google confirms, so trying again after a lost connection cannot make a second event. */
-	private pendingId = '';
 	private busy = false;
 
 	constructor(private plugin: VaultCalendar) {
@@ -107,6 +126,10 @@ class SignInTab extends PluginSettingTab {
 		else if (Platform.isDesktopApp) this.showSignIn();
 		else this.showPaste();
 		containerEl.createEl('p', { text: this.status, attr: { role: 'status' } });
+		if (this.results.length) {
+			const list = containerEl.createEl('ul', { cls: 'vault-calendar-checks' });
+			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
+		}
 		this.showPreferences();
 		if (login && this.calendars.length) {
 			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
@@ -215,21 +238,24 @@ class SignInTab extends PluginSettingTab {
 				}`,
 			)
 			.addButton((b) => b.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check()));
-		if (WRITABLE_CALENDARS.length)
+		const [a, b] = WRITABLE_CALENDARS;
+		if (a && b)
 			new Setting(el)
-				.setName('Test event')
-				.setDesc('Creates one event an hour from now in the test calendar, then lets you delete it.')
-				.addButton((b) =>
-					b
-						.setButtonText('Create')
-						.setDisabled(this.busy || !!this.testEventId)
-						.onClick(() => this.run('Creating…', () => this.createTestEvent())),
-				)
-				.addButton((b) =>
-					b
-						.setButtonText('Delete')
-						.setDisabled(this.busy || !this.testEventId)
-						.onClick(() => this.run('Deleting…', () => this.deleteTestEvent())),
+				.setName('Editing checks')
+				.setDesc('Creates, changes, moves and deletes its own events in your two test calendars, then cleans up. No one is emailed. Takes about a minute.')
+				.addButton((button) =>
+					button
+						.setButtonText('Run checks')
+						.setDisabled(this.busy)
+						.onClick(() => {
+							this.results = [];
+							void this.run('Checking…', async () => {
+								const status = this.containerEl.querySelector('[role=status]');
+								const { google, editor } = this.plugin;
+								this.results = await this.plugin.inTurn(() => liveChecks(google, editor, [a, b], (name) => status?.setText(`Checking: ${name}…`)));
+								return `${this.results.filter((r) => !r.problem).length} of ${this.results.length} editing checks passed.`;
+							});
+						}),
 				);
 		if (Platform.isDesktopApp)
 			new Setting(el)
@@ -245,7 +271,6 @@ class SignInTab extends PluginSettingTab {
 					this.plugin.store.clear();
 					this.plugin.rebuild();
 					this.calendars = [];
-					this.testEventId = '';
 					this.status = 'Disconnected.';
 					this.display();
 				}),
@@ -263,27 +288,6 @@ class SignInTab extends PluginSettingTab {
 	private async loadCalendars(): Promise<string> {
 		this.calendars = await this.plugin.google.calendars();
 		return `Working. Checked ${new Date().toLocaleString()}.`;
-	}
-
-	private async createTestEvent(): Promise<string> {
-		const id = (this.pendingId ||= newEventId());
-		const start = Date.now() + 3_600_000;
-		const device = Platform.isMobile ? 'iPhone' : 'Mac';
-		await this.plugin.google.createEvent(WRITABLE_CALENDARS[0] as string, {
-			id,
-			summary: `Obsidian test from ${device}`,
-			start: { dateTime: new Date(start).toISOString() },
-			end: { dateTime: new Date(start + 1_800_000).toISOString() },
-		});
-		this.testEventId = id;
-		this.pendingId = '';
-		return `Created "Obsidian test from ${device}". Look for it in Google Calendar, then delete it here.`;
-	}
-
-	private async deleteTestEvent(): Promise<string> {
-		await this.plugin.google.deleteEvent(WRITABLE_CALENDARS[0] as string, this.testEventId);
-		this.testEventId = '';
-		return 'Deleted the test event.';
 	}
 
 	private async run(working: string, action: () => Promise<string>): Promise<void> {

@@ -41,13 +41,7 @@ if (phone) {
   await check('two quick swipes move two days', async () => { const x = await state(); await touch(line(330, 450, 120, 450, 5)); await touch(line(330, 450, 120, 450, 5)); await sleep(400); const y = await state(); if (days(x, y) !== 2) throw new Error(String(days(x, y))); });
   await check('scrolling up and down keeps the day', async () => { const x = await state(); await touch(line(200, 350, 215, 650, 15)); await sleep(500); const y = await state(); if (days(x, y) || x.scroll === y.scroll) throw new Error(JSON.stringify([x, y])); });
   await check('swiping the week strip moves a week', async () => { const x = await state(); await touch(line(330, 200, 60, 200)); await sleep(400); if (days(x, await state()) !== 7) throw new Error('x'); });
-  await check('long-press on empty space is noticed', async () => { await tap(page.getByRole('button', { name: 'Today', exact: true })); await sleep(200); await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('23:59')); await sleep(200); if (!(await page.locator('.vault-calendar-strip .is-today').count())) throw new Error('the tap on Today was lost'); const box = await page.locator('.vault-calendar-pane').boundingBox(); await touch([[200, box.y + box.height - 50]], { hold: 700 }); await sleep(300); const t = await notice(); if (!/Long-press works/.test(t)) throw new Error(t); });
-  await check('long-press and drag moves an event, then puts it back', async () => {
-    await p(() => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('17:00')); await sleep(200);
-    const top = () => p(() => [...document.querySelectorAll('.fc-timegrid-event-harness')].find((h) => h.textContent.includes('Dinner')).offsetTop); const was = await top(); const el = page.locator('.fc-event', { hasText: 'Dinner' }).first(); const b = await el.boundingBox();
-    await touch(line(b.x + 40, b.y + 12, b.x + 40, b.y + 130, 12), { hold: 700, step: 30 }); await sleep(500);
-    const t = await notice(); const now = await top(); if (!/Dragging works/.test(t) || now !== was) throw new Error(t + was + ' ' + now);
-  });
+  await check('a tap on Today after a swipe is not lost', async () => { await tap(page.getByRole('button', { name: 'Today', exact: true })); await sleep(200); if (!(await page.locator('.vault-calendar-strip .is-today').count())) throw new Error('lost'); });
   await check('pinching changes the hour height around the fingers, and nothing else', async () => {
     await p(() => { document.querySelectorAll('.notice').forEach((n) => n.remove()); window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime('10:00'); }); await sleep(200);
     const box = await page.locator('.vault-calendar-pane').boundingBox(); const mid = box.y + 300;

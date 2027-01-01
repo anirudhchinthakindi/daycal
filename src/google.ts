@@ -1,7 +1,8 @@
 // The request wrapper is adapted from Google Calendar Tasks Sync (MIT, see THIRD_PARTY_NOTICES.md).
 import { requestUrl } from 'obsidian';
+import { SignInError } from './auth';
 import { WRITABLE_CALENDARS } from './local';
-import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, modernColor, toDate } from './model';
+import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, type GoogleTime, modernColor, toDate } from './model';
 
 const API = 'https://www.googleapis.com/calendar/v3';
 
@@ -9,10 +10,24 @@ export class GoogleError extends Error {
 	constructor(
 		public status: number,
 		message: string,
+		/** An earlier try of the same change had no clear answer, so Google may already have made it. */
+		public retried = false,
 	) {
 		super(message);
 	}
+	busy = false;
 }
+
+/** Nobody knows whether Google made the change. */
+export class UnsureError extends Error {
+	constructor() {
+		super('Google didn\'t confirm this change. It may or may not have been saved, so check the event before trying again.');
+	}
+}
+
+/** Whether guests get an email about a change. Always given, because Google's own default can send some. */
+export type Send = 'all' | 'none';
+export type Body = Record<string, unknown>;
 
 export interface CalendarEntry {
 	id: string;
@@ -20,6 +35,8 @@ export interface CalendarEntry {
 	color: string;
 	primary: boolean;
 	canEdit: boolean;
+	/** Google Meet links can be made here. */
+	meet?: boolean;
 	/** Shown in Google Calendar's own list. */
 	selected: boolean;
 }
@@ -33,6 +50,7 @@ interface CalendarListPage {
 		primary?: boolean;
 		selected?: boolean;
 		accessRole?: string;
+		conferenceProperties?: { allowedConferenceSolutionTypes?: string[] };
 	}>;
 	nextPageToken?: string;
 }
@@ -69,6 +87,7 @@ export class GoogleCalendar {
 					color: modernColor(c.backgroundColor ?? '#616161'),
 					primary: !!c.primary,
 					canEdit: c.accessRole === 'owner' || c.accessRole === 'writer',
+					meet: !!c.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet'),
 					selected: !!c.selected || !!c.primary,
 				});
 			pageToken = page.nextPageToken ?? '';
@@ -113,36 +132,97 @@ export class GoogleCalendar {
 		return this.send<EventPage>('GET', `/calendars/${encodeURIComponent(calendarId)}/events${path}?${q.toString()}`);
 	}
 
-	async createEvent(calendarId: string, event: Record<string, unknown> & { id: string }): Promise<void> {
+	// ---- One event, with every field ----
+
+	get(calendarId: string, id: string): Promise<GoogleEvent> {
+		return this.send('GET', `${eventPath(calendarId, id)}?conferenceDataVersion=1`);
+	}
+
+	/** Dates of a series that were changed or cancelled on their own. */
+	async exceptions(calendarId: string, series: GoogleEvent): Promise<GoogleEvent[]> {
+		const pages = await this.pages(calendarId, '', { iCalUID: series.iCalUID ?? '', showDeleted: 'true', singleEvents: 'false' });
+		return pages.flatMap((p) => p.items ?? []).filter((e) => e.recurringEventId === series.id);
+	}
+
+	/** When each date of a series was first planned to start, up to a time. Cancelled dates are included. */
+	async datesBefore(calendarId: string, seriesId: string, before: Date): Promise<Date[]> {
+		// A changed date can now be later than planned, so Google is asked for a little more than needed.
+		const pages = await this.pages(calendarId, `/${encodeURIComponent(seriesId)}/instances`, { showDeleted: 'true' });
+		return pages.flatMap((p) => p.items ?? []).map((e) => new Date(timeOf(e.originalStartTime ?? e.start))).filter((d) => d < before);
+	}
+
+	async insert(calendarId: string, body: Body & { id: string }, send: Send): Promise<GoogleEvent> {
 		try {
-			await this.write('POST', calendarId, '', event);
+			return await this.write<GoogleEvent>('POST', calendarId, '', send, body);
 		} catch (e) {
 			// 409: an earlier try with this same ID already reached Google.
 			if (!(e instanceof GoogleError) || e.status !== 409) throw e;
+			const there = await this.get(calendarId, body.id);
+			if (there.status !== 'cancelled' && holds(there, body)) return there;
+			const { id: _id, ...rest } = body;
+			return this.patch(calendarId, body.id, { ...rest, status: 'confirmed' }, there.etag, send);
 		}
 	}
 
-	async deleteEvent(calendarId: string, eventId: string): Promise<void> {
+	/** Sends only the given fields. Refused with 412 if the event is no longer the version the etag names. */
+	async patch(calendarId: string, id: string, body: Body, etag: string | undefined, send: Send): Promise<GoogleEvent> {
 		try {
-			await this.write('DELETE', calendarId, `/${encodeURIComponent(eventId)}`);
+			return await this.write<GoogleEvent>('PATCH', calendarId, `/${encodeURIComponent(id)}`, send, body, etag);
+		} catch (e) {
+			if (!(e instanceof GoogleError) || !e.retried || e.status !== 412) throw e;
+			const now = await this.get(calendarId, id);
+			if (holds(now, body)) return now;
+			throw e;
+		}
+	}
+
+	async remove(calendarId: string, id: string, etag: string | undefined, send: Send): Promise<void> {
+		try {
+			await this.write('DELETE', calendarId, `/${encodeURIComponent(id)}`, send, undefined, etag);
 		} catch (e) {
 			if (!(e instanceof GoogleError) || (e.status !== 404 && e.status !== 410)) throw e;
 		}
 	}
 
-	/** Every change goes through here, so a calendar outside the allowlist can never be written to. */
-	private write(method: string, calendarId: string, path: string, body?: unknown): Promise<void> {
-		if (!WRITABLE_CALENDARS.includes(calendarId))
-			return Promise.reject(new Error('Blocked: this version can only change "Obsidian Calendar Test".'));
-		return this.send(method, `/calendars/${encodeURIComponent(calendarId)}/events${path}?sendUpdates=none`, body);
+	async move(calendarId: string, id: string, to: string, send: Send): Promise<GoogleEvent> {
+		check(to);
+		try {
+			return await this.write<GoogleEvent>('POST', calendarId, `/${encodeURIComponent(id)}/move`, send, undefined, undefined, `&destination=${encodeURIComponent(to)}`);
+		} catch (e) {
+			if (!(e instanceof GoogleError) || !e.retried) throw e;
+			const there = await this.get(to, id).catch(() => null);
+			if (there && there.status !== 'cancelled') return there;
+			throw e;
+		}
 	}
 
-	private async send<T>(method: string, path: string, body?: unknown): Promise<T> {
+	/** Every change goes through here, so a calendar outside the allowlist can never be written to. */
+	private async write<T>(method: string, calendarId: string, path: string, send: Send, body?: Body, etag?: string, more = ''): Promise<T> {
+		check(calendarId);
+		const url = `/calendars/${encodeURIComponent(calendarId)}/events${path}?sendUpdates=${send}${body?.conferenceData ? '&conferenceDataVersion=1' : ''}${body?.attachments ? '&supportsAttachments=true' : ''}${more}`;
+		let unclear = 0;
+		for (let wait = 500; ; wait *= 2) {
+			try {
+				return await this.send<T>(method, url, body, etag);
+			} catch (e) {
+				if (e instanceof SignInError) throw e;
+				const refused = e instanceof GoogleError && e.status < 500;
+				if (refused && !e.busy) throw unclear ? new GoogleError(e.status, e.message, true) : e;
+				// A rate limit means nothing was done. Anything else may have reached Google, so one more try settles it.
+				if (!refused) unclear++;
+				if (unclear > 1) throw new UnsureError();
+				if (wait > 4000) throw e;
+			}
+			await sleep(wait * (1 + Math.random() / 2));
+		}
+	}
+
+	private async send<T>(method: string, path: string, body?: unknown, etag?: string): Promise<T> {
 		const once = async (force: boolean) =>
 			requestUrl({
 				url: API + path,
 				method,
-				headers: { Authorization: `Bearer ${await this.token(force)}` },
+				headers: { Authorization: `Bearer ${await this.token(force)}`, ...(etag ? { 'If-Match': etag } : {}) },
 				...(body === undefined ? {} : { contentType: 'application/json', body: JSON.stringify(body) }),
 				throw: false,
 			});
@@ -160,10 +240,29 @@ export class GoogleCalendar {
 			} catch {
 				// Not JSON: keep the status message.
 			}
-			throw new GoogleError(res.status, message);
+			const error = new GoogleError(res.status, message);
+			error.busy = isBusy(res.status, res.text);
+			throw error;
 		}
 		return (res.text ? JSON.parse(res.text) : undefined) as T;
 	}
+}
+
+function check(calendarId: string): void {
+	if (!WRITABLE_CALENDARS.includes(calendarId)) throw new Error('Blocked: this version can only change your test calendars.');
+}
+const eventPath = (calendarId: string, id: string) => `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`;
+/** An event time as an instant. All-day dates count as midnight UTC, which keeps their order. */
+export const timeOf = (t?: GoogleTime) => Date.parse(t?.dateTime ?? `${t?.date}T00:00:00Z`);
+
+/** True when an event already has everything a change asked for. */
+function holds(there: unknown, wanted: unknown, key = ''): boolean {
+	if (key === 'createRequest') return true;
+	if (wanted === null || wanted === undefined) return there === null || there === undefined;
+	if (key === 'dateTime') return Date.parse(String(there)) === Date.parse(String(wanted));
+	if (Array.isArray(wanted)) return wanted.length === ((there as unknown[] | undefined)?.length ?? 0) && wanted.every((w, i) => holds((there as unknown[])[i], w));
+	if (typeof wanted === 'object') return Object.entries(wanted).every(([k, w]) => holds((there as Body | undefined)?.[k], w, k));
+	return wanted === '' || wanted === false ? (there ?? wanted) === wanted : there === wanted;
 }
 
 const isBusy = (status: number, text: string) => status === 429 || status >= 500 || (status === 403 && /rateLimitExceeded/i.test(text));

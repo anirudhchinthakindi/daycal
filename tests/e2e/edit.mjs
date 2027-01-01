@@ -1,0 +1,259 @@
+// Creating, changing, moving and deleting events in the real app, against a fake Google.
+import { mkdirSync } from 'node:fs';
+import { launch, sleep, theme } from './app.mjs';
+const phone = process.argv[2] === 'phone';
+const out = process.argv[3] ?? '/tmp/e2e/edit-shots';
+mkdirSync(out, { recursive: true });
+const a = await launch(phone ? { port: 9338, width: 393, height: 852, phone: true, name: 'phone-e' } : { port: 9337, width: 1360, height: 850, name: 'desk-e' });
+const { page, cdp } = a;
+let failed = 0, passed = 0;
+const shot = (name) => page.screenshot({ path: `${out}/${phone ? 'phone' : 'mac'}-${name}.png` });
+const check = async (name, run) => {
+  try { await run(); passed++; console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, String(e).split('\n').slice(0, 3).join(' ').slice(0, 500)); await shot(`fail-${failed}`); await reset(); }
+};
+const is = (got, want, what = '') => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what} got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); };
+const p = (f, arg) => page.evaluate(f, arg);
+/** Every saved event with this title, as Google has it. */
+const saved = (title) => p((t) => [...window.net.cal.events].flatMap(([calendar, list]) => list.filter((e) => e.summary === t && e.status !== 'cancelled').map((e) => ({ calendar, ...e }))), title);
+const one = async (title) => { const l = await saved(title); is(l.length, 1, `copies of ${title}`); return l[0]; };
+const mail = () => p(() => window.net.cal.mail.length);
+const writes = () => p(() => window.net.cal.writes.length);
+const hours = (e) => [e.start, e.end].map((t) => new Date(t.dateTime).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour12: false, hour: '2-digit', minute: '2-digit' }));
+const area = phone ? '.vault-calendar-sheet' : '.vault-calendar-side';
+const button = (name, root = area) => page.locator(root).getByRole('button', { name, exact: true });
+const answer = (name) => page.locator('.vault-calendar-question').getByRole('button', { name, exact: true }).click();
+const grid = (title) => page.locator('.fc-event', { hasText: title }).first();
+const openEvent = async (title) => { await grid(title).scrollIntoViewIfNeeded(); await grid(title).click({ position: { x: 20, y: 6 } }); await page.locator(`${area} h2`, { hasText: title }).waitFor(); };
+const settle = () => sleep(800);
+const scrollTo = async (time) => { await p((t) => window.app.workspace.getLeavesOfType('vault-calendar')[0].view.calendar.scrollToTime(t), time); await sleep(150); };
+const reset = async () => {
+  for (let i = 0; i < 4; i++) {
+    if (await page.locator('.vault-calendar-question').count()) { const d = page.locator('.vault-calendar-question').getByRole('button', { name: /Discard|Cancel/ }).first(); await d.click().catch(() => {}); }
+    else if (phone && await page.locator(area).count()) await page.locator('.vault-calendar-sheet .modal-header-button').last().click().catch(() => {});
+    else if (!phone && await page.locator(`${area}.is-open`).count()) await page.locator(area).getByLabel('Close').click().catch(() => {});
+    else break;
+    await sleep(300);
+  }
+};
+const touch = async (points, { step = 16, hold = 0 } = {}) => {
+  const at = ([x, y]) => [{ x, y, id: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(points[0]) });
+  if (hold) await sleep(hold);
+  for (const q of points.slice(1)) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(q) }); await sleep(step); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+};
+const line = (x0, y0, x1, y1, n = 10) => Array.from({ length: n + 1 }, (_, i) => [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]);
+/** Drags with the mouse, or with a long-press on the phone. */
+const drag = async (x0, y0, x1, y1) => {
+  if (phone) return touch(line(x0, y0, x1, y1), { hold: 650, step: 30 });
+  await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x1, y1, { steps: 10 }); await page.mouse.up();
+};
+const laneTop = (t) => p((t) => document.querySelector(`.fc-timegrid-slot-lane[data-time="${t}:00"]`).getBoundingClientRect().top, t);
+/** Drags an event so its top goes from one time to another. */
+const dragTo = async (title, from, to) => { const x = (await grid(title).boundingBox()).x + 60; const at = 7; const [y0, y1] = [await laneTop(from), await laneTop(to)]; await drag(x, y0 + at, x, y1 + at); };
+const slot = () => p(() => document.querySelector('.fc-timegrid-slot').getBoundingClientRect().height);
+
+await theme(page, false);
+await a.open();
+await a.signIn();
+if (!phone) await page.locator('[data-view=timeGridDay]').click();
+await grid('Club meeting').waitFor({ state: 'attached' });
+await settle();
+
+await check('the + button opens a new event in the day shown', async () => {
+  await page.getByLabel('Create event').click();
+  await page.locator(area).getByLabel('Title', { exact: true }).waitFor();
+  await sleep(300);
+  await shot('new');
+  if (phone) {
+    const small = await p(() => [...document.querySelectorAll('.vault-calendar-form input:not([type=checkbox]), .vault-calendar-form button, .vault-calendar-form select, .vault-calendar-form label')].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 43.5).map((e) => e.outerHTML.slice(0, 90)));
+    is(small, [], 'small targets');
+    is(await p(() => [...document.querySelectorAll('.vault-calendar-form :is(input:not([type=checkbox]),textarea,select)')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).length), 0, 'text under 16px');
+  }
+  is(await p((s) => { const e = document.querySelector(s); return e.scrollWidth > e.clientWidth; }, phone ? '.vault-calendar-sheet .modal-content' : '.vault-calendar-side'), false, 'sideways scroll');
+});
+await check('typing a full event and saving it makes exactly one event', async () => {
+  const f = page.locator(area);
+  await f.getByLabel('Title', { exact: true }).fill('Film walk');
+  await f.getByLabel('Start time').fill('06:00');
+  await f.getByLabel('Start time').blur();
+  is(await f.getByLabel('End time').inputValue(), '07:00', 'end follows');
+  is(await f.getByLabel('Calendar', { exact: true }).locator('option').allInnerTexts(), ['Events', 'Assignments', 'Important'], 'calendars');
+  await f.getByLabel('Calendar', { exact: true }).selectOption({ label: 'Important' });
+  await f.getByLabel('Description').fill('Meet at the gate.\nFilm\nCamera');
+  await f.getByLabel('Description').evaluate((t) => t.setSelectionRange(18, 29));
+  await button('List').or(f.getByLabel('Turn the selected lines into checkboxes')).first().click();
+  is(await f.locator('.vault-calendar-row.is-item').count(), 2, 'items');
+  await f.getByLabel('Item', { exact: true }).last().press('Enter');
+  await page.keyboard.type('Lens cloth');
+  await page.keyboard.press('Alt+ArrowUp');
+  await f.getByLabel('Item', { exact: true }).nth(1).locator('..').getByRole('checkbox').check();
+  await button('+ Add link').click();
+  await f.getByLabel('Address').fill('example.org/map');
+  await f.getByLabel('Name (optional)').fill('Map');
+  await f.getByLabel('Name (optional)').press('Enter');
+  await button('+ Paste link').click();
+  await f.getByLabel('Zoom, Teams or Meet link').fill('https://example.zoom.us/j/123');
+  await f.getByLabel('Zoom, Teams or Meet link').press('Enter');
+  await sleep(150);
+  await shot('filled');
+  await button('Create').click();
+  await settle();
+  const e = await one('Film walk');
+  is(e.calendar, 'important'); is(hours(e), ['06:00', '07:00']);
+  is(e.description, 'Meet at the gate.\n- [ ] Film\n- [x] Lens cloth\n- [ ] Camera\n\nLinks\nMap: https://example.org/map');
+  is(e.location, 'https://example.zoom.us/j/123');
+  await grid('Film walk').waitFor({ state: 'attached' });
+  await reset();
+});
+await check('the next new event starts in the calendar used last', async () => {
+  await page.getByLabel('Create event').click();
+  is(await page.locator(area).getByLabel('Calendar', { exact: true }).inputValue(), 'important');
+  const n = await writes(); await button('Cancel').click(); await sleep(600); is(await writes(), n, 'Cancel saved something');
+  is(await page.locator(phone ? area : `${area}.is-open`).count(), 0, 'closed');
+});
+await check('ticking a box changes only that character, and quick ticks both count', async () => {
+  await openEvent('Darkroom session');
+  const before = (await one('Darkroom session')).description;
+  await sleep(300); await shot('event');
+  const boxes = page.locator(`${area} .vault-calendar-line input`);
+  await boxes.nth(1).click(); await boxes.nth(2).click();
+  await sleep(1200);
+  is((await one('Darkroom session')).description, before.replaceAll('[ ]', '[x]'));
+  is(await boxes.evaluateAll((l) => l.map((b) => b.checked)), [true, true, true]);
+});
+await check('choosing another calendar moves the same event, and Undo brings it back', async () => {
+  const { id } = await one('Darkroom session');
+  await page.locator(area).getByLabel('Calendar', { exact: true }).selectOption({ label: 'Assignments' });
+  await settle();
+  const e = await one('Darkroom session'); is([e.calendar, e.id], ['tasks', id]);
+  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click();
+  await settle();
+  is((await one('Darkroom session')).calendar, 'events');
+  await reset();
+});
+await check('closing a changed form asks first, and Keep editing keeps the text', async () => {
+  await openEvent('Darkroom session');
+  await button('Edit').click();
+  const title = page.locator(area).getByLabel('Title', { exact: true });
+  await title.fill('Darkroom night');
+  await sleep(200); await shot('edit');
+  if (phone) await page.locator('.vault-calendar-sheet .modal-header-button').last().click(); else await page.keyboard.press('Escape');
+  await answer('Keep editing');
+  is(await title.inputValue(), 'Darkroom night');
+  await button('Save').click(); await settle();
+  await one('Darkroom night'); is((await saved('Darkroom session')).length, 0);
+  await reset();
+});
+await check('dragging moves an event by the distance dragged, with Undo', async () => {
+  await scrollTo('03:00');
+  await dragTo('Film walk', '06:00', '07:00');
+  await settle();
+  is(hours(await one('Film walk')), ['07:00', '08:00']);
+  await shot('moved');
+  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click(); await settle();
+  is(hours(await one('Film walk')), ['06:00', '07:00']);
+});
+await check(phone ? 'long-press on empty space makes an hour there' : 'dragging on empty space makes an event of that length', async () => {
+  await reset(); await scrollTo('03:00');
+  const h = await slot();
+  const y = await p(() => document.querySelector('.fc-timegrid-slot-lane[data-time="04:00:00"]').getBoundingClientRect().top);
+  const x = (await page.locator('.vault-calendar-pane').boundingBox()).x + 200;
+  if (phone) await touch([[x, y + 5]], { hold: 700 }); else await drag(x, y + 3, x, y + h * 3 - 4);
+  const f = page.locator(area);
+  is([await f.getByLabel('Start time').inputValue(), await f.getByLabel('End time').inputValue()], ['04:00', phone ? '05:00' : '05:30']);
+  if (!phone) await shot('drag-new');
+  await f.getByLabel('Title', { exact: true }).fill('Early call');
+  await f.getByLabel('Title', { exact: true }).press('Enter'); await settle();
+  await one('Early call'); await reset();
+});
+if (!phone) await check('dragging the bottom edge makes an event longer', async () => {
+  await scrollTo('03:00');
+  const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
+  await drag(b.x + 40, b.y + b.height - 2, b.x + 40, b.y + b.height - 2 + h);
+  await settle(); is(hours(await one('Early call')), ['04:00', '06:00']);
+});
+await check('a guest event asks about email, and Don\'t send sends none', async () => {
+  const before = await mail();
+  await reset(); await scrollTo('19:00'); await openEvent('Group project'); await button('Edit').click();
+  await page.locator(area).getByRole('textbox', { name: 'Location', exact: true }).fill('Library');
+  await button('Save').click(); await sleep(400); await shot('guests'); await answer('Don\'t send'); await settle();
+  is((await one('Group project')).location, 'Library'); is(await mail(), before, 'emails');
+  await reset();
+});
+await check('cancelling the email question changes nothing', async () => {
+  const before = await writes();
+  await openEvent('Group project'); await button('Edit').click();
+  await page.locator(area).getByRole('textbox', { name: 'Location', exact: true }).fill('Cafe');
+  await button('Save').click(); await answer('Cancel'); await sleep(300);
+  is(await page.locator(area).getByRole('textbox', { name: 'Location', exact: true }).inputValue(), 'Cafe'); is(await writes(), before);
+  await reset();
+});
+await check('answering an invitation saves the reply', async () => {
+  await scrollTo('14:00'); await openEvent('Race registration'); await button('Going').click(); await settle();
+  is((await one('Race registration')).attendees[0].responseStatus, 'accepted'); await shot('reply'); await reset();
+});
+await check('a calendar outside the allowed ones is view only, and says why', async () => {
+  await scrollTo('12:30'); await openEvent('Club meeting');
+  is([await button('Edit').count(), await button('Delete').count(), await button('Going').count()], [0, 0, 0]);
+  is(await page.locator(`${area} .vault-calendar-line input:enabled`).count(), 0);
+  await page.getByText('can only change your test calendars').waitFor(); await reset();
+});
+await check('a conflicting change shows both versions', async () => {
+  await scrollTo('06:00'); await openEvent('Darkroom night'); await button('Edit').click();
+  await page.locator(area).getByLabel('Title', { exact: true }).fill('Mine');
+  await p(() => { const e = window.net.cal.events.get('events').find((e) => e.summary === 'Darkroom night'); e.summary = 'Theirs'; window.net.cal.touch?.(e); e.etag = '"elsewhere"'; });
+  await button('Save').click(); await page.locator('.vault-calendar-versions').waitFor(); await sleep(300); await shot('conflict');
+  await answer('Keep the other'); await settle();
+  await one('Theirs'); is((await saved('Mine')).length, 0);
+  await page.locator(`${area} h2`, { hasText: 'Theirs' }).waitFor(); await reset();
+});
+await check('a failed drag puts the event back and says why', async () => {
+  await scrollTo('03:00'); const b = await grid('Film walk').boundingBox();
+  await p(() => window.net.cal.trouble.push(400));
+  await dragTo('Film walk', '06:00', '07:00'); await sleep(900);
+  const now = await grid('Film walk').boundingBox();
+  if (Math.abs(now.y - b.y) > 2) throw new Error(`${b.y} ${now.y}`);
+  is(hours(await one('Film walk')), ['06:00', '07:00']); await page.locator('.notice', { hasText: 'backendError' }).or(page.locator('.notice', { hasText: /Google/ })).first().waitFor({ state: 'attached' });
+  await p(() => (window.net.cal.trouble.length = 0)); await reset();
+});
+await check('delete asks, Cancel keeps it, Delete removes it', async () => {
+  await openEvent('Film walk'); await button('Delete').click(); await sleep(250); await shot('delete'); await answer('Cancel'); await one('Film walk');
+  await button('Delete').click(); await answer('Delete'); await settle();
+  is((await saved('Film walk')).length, 0); is(await grid('Film walk').count(), 0);
+  await page.locator(phone ? area : `${area}.is-open`).first().waitFor({ state: 'detached', timeout: 2000 });
+});
+await check('a weekly event can be made, and one date changed alone', async () => {
+  await page.getByLabel('Create event').click(); const f = page.locator(area);
+  await f.getByLabel('Title', { exact: true }).fill('Choir'); await f.getByLabel('Start time').fill('02:00'); await f.getByLabel('Start time').blur();
+  await f.getByLabel('Repeat', { exact: true }).selectOption('custom'); await f.getByLabel('Ends').selectOption('count'); await f.getByLabel('Times', { exact: true }).fill('4');
+  await f.getByLabel('Ends').scrollIntoViewIfNeeded(); await sleep(200); await shot('repeat');
+  await button('Create').click(); await sleep(1500);
+  const s = await one('Choir'); if (!/COUNT=4/.test(s.recurrence[0])) throw new Error(s.recurrence[0]);
+  await scrollTo('01:00'); await openEvent('Choir'); await button('Edit').click();
+  await f.getByRole('textbox', { name: 'Location', exact: true }).fill('Hall'); await button('Save').click(); await sleep(300); await shot('scope'); await answer('This event'); await settle();
+  const all = await saved('Choir'); is(all.filter((e) => e.location === 'Hall').length, 1); is(all.filter((e) => e.recurrence).length, 1); await reset();
+});
+await check('offline, nothing can be changed', async () => {
+  await p(() => { window.net.offline = true; const v = window.app.workspace.getLeavesOfType('vault-calendar')[0].view; v.refresh(); }); await sleep(500);
+  await openEvent('Choir'); is(await button('Edit').count(), 0); await page.getByText('Connect to the internet').first().waitFor(); await shot('offline');
+  await reset(); await page.getByLabel('Create event').click(); await sleep(300); is(await page.locator(`${area} form`).count(), 0);
+  await p(() => { window.net.offline = false; window.app.workspace.getLeavesOfType('vault-calendar')[0].view.refresh(); }); await settle();
+});
+if (!phone) {
+  await check('C makes an event, but not while typing', async () => {
+    await reset(); await page.locator('.vault-calendar-status').click(); await page.keyboard.press('c');
+    const t = page.locator(area).getByLabel('Title', { exact: true }); await t.waitFor(); await page.keyboard.type('cat'); is(await t.inputValue(), 'cat'); await reset();
+  });
+  await theme(page, true); await openEvent('Theirs').catch(() => {}); await button('Edit').click().catch(() => {}); await sleep(400); await shot('edit-dark'); await reset();
+} else { await theme(page, true); await scrollTo('07:00'); await openEvent('Theirs'); await sleep(300); await shot('event-dark'); await reset(); }
+await check('only allowed calendars were written to, and the vault holds no event or token', async () => {
+  const at = await p(() => [...new Set(window.net.cal.writes.map((w) => w.calendar))].sort()); if (at.some((c) => !['events', 'important', 'tasks'].includes(c))) throw new Error(at.join());
+  const files = await p(async () => { const f = await window.app.vault.adapter.list('.obsidian/plugins/vault-calendar'); return f.files.map((x) => x.split('/').pop()).sort(); });
+  if (files.some((f) => !['main.js', 'manifest.json', 'styles.css', 'data.json'].includes(f))) throw new Error(files.join());
+});
+const errors = a.errors.filter((e) => !/ERR_TUNNEL|ERR_INTERNET|Failed to load resource/.test(e));
+if (errors.length) failed++;
+console.log(phone ? 'PHONE' : 'MAC', 'passed', passed, 'failed', failed, 'errors', errors);
+a.close();
+process.exit(failed ? 1 : 0);

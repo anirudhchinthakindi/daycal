@@ -1,8 +1,9 @@
 import { Notice, setIcon } from 'obsidian';
 import type { App } from 'obsidian';
+import type { Reply } from './edit';
 import type { CalendarEntry } from './google';
 import { NOTE_VAULTS } from './local';
-import { type CalEvent, findLinks, formatReminder, formatWhen, notePath, parseDescription, type Piece } from './model';
+import { type CalEvent, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from './model';
 
 const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe', needsAction: 'No reply yet' };
 
@@ -10,13 +11,44 @@ export const dot = (el: HTMLElement, color: string) => {
 	el.createSpan({ cls: 'vault-calendar-dot', attr: { 'aria-hidden': 'true' } }).style.setProperty('--vault-calendar-color', color);
 };
 
+/** What can be done with the event on show. */
+export interface PanelActions {
+	/** Why the event can't be changed, or empty. */
+	locked: string;
+	calendars: CalendarEntry[];
+	tick: (mark: number, done: boolean) => void;
+	move: (calendarId: string) => void;
+	/** Missing when there is no invitation to answer here. */
+	reply?: (reply: Reply) => void;
+	edit: () => void;
+	remove: () => void;
+}
+
 /** Fills an element with an event. Everything from Google is added as text, and only checked addresses become links. */
-export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: CalendarEntry | undefined): void {
+export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: CalendarEntry | undefined, actions: PanelActions): void {
+	const { locked } = actions;
 	el.createEl('p', { cls: 'vault-calendar-when', text: formatWhen(e) });
 	const cal = el.createDiv({ cls: 'vault-calendar-in' });
 	dot(cal, calendar?.color ?? '#616161');
-	cal.createSpan({ text: calendar?.name ?? 'Calendar' });
-	if (e.reply) el.createEl('p', { cls: 'vault-calendar-muted', text: `Your reply: ${REPLIES[e.reply] ?? e.reply}` });
+	if (locked) cal.createSpan({ text: calendar?.name ?? 'Calendar' });
+	else {
+		const pick = cal.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Calendar' } });
+		for (const c of actions.calendars) pick.createEl('option', { text: c.name, value: c.id });
+		pick.value = e.calendarId;
+		pick.addEventListener('change', () => actions.move(pick.value));
+	}
+	if (locked) el.createEl('p', { cls: 'vault-calendar-muted vault-calendar-why', text: locked });
+	else {
+		const row = el.createDiv({ cls: 'vault-calendar-actions' });
+		row.createEl('button', { text: 'Edit' }).addEventListener('click', actions.edit);
+		row.createEl('button', { text: 'Delete' }).addEventListener('click', actions.remove);
+	}
+	const { reply } = actions;
+	if (e.reply && reply) {
+		const row = el.createDiv({ cls: 'vault-calendar-reply', attr: { role: 'group', 'aria-label': 'Your reply' } });
+		for (const r of ['accepted', 'tentative', 'declined'] as const)
+			row.createEl('button', { text: REPLIES[r], attr: { 'aria-pressed': String(e.reply === r) } }).addEventListener('click', () => e.reply !== r && reply(r));
+	} else if (e.reply) el.createEl('p', { cls: 'vault-calendar-muted', text: `Your reply: ${REPLIES[e.reply] ?? e.reply}` });
 
 	if (e.meeting)
 		el.createEl('a', {
@@ -25,21 +57,16 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			href: e.meeting.url,
 			attr: { target: '_blank', rel: 'noopener noreferrer' },
 		});
+	else if (e.meet) el.createEl('p', { cls: 'vault-calendar-muted', text: e.meet === 'pending' ? 'Google is making the Meet link…' : 'Google couldn\'t make a Meet link for this event.' });
 
 	const body = section(el, 'Description');
-	const lines = parseDescription(e.description ?? '');
-	if (!lines.length) body.createEl('p', { cls: 'vault-calendar-muted', text: 'No description' });
-	for (const line of lines) {
-		const row = body.createDiv({ cls: `vault-calendar-line is-${line.kind}` });
-		if (line.kind === 'todo' || line.kind === 'done') {
-			const label = line.pieces.map((p) => p.text).join('');
-			const box = row.createEl('input', { type: 'checkbox', attr: { 'aria-label': label } });
-			box.checked = line.kind === 'done';
-			box.disabled = true;
-		}
-		const text = row.createSpan();
-		for (const piece of line.pieces) addPiece(text, app, piece);
-	}
+	let lines = parseDescription(e.description ?? '');
+	// The plugin's own block of links is listed below instead.
+	const block = linksBlock(lines);
+	if (block >= 0) lines = lines.slice(0, block);
+	while (lines.length && !lines[lines.length - 1]?.pieces.length) lines.pop();
+	if (lines.length) renderDescription(body, app, lines, locked ? null : actions.tick);
+	else body.createEl('p', { cls: 'vault-calendar-muted', text: 'No description' });
 
 	const all = findLinks(e.description ?? '');
 	const links = [
@@ -78,6 +105,25 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 
 	const note = all.map((l) => notePath(l.url)).find(Boolean);
 	if (note) el.createEl('button', { text: 'Open note' }).addEventListener('click', () => openNote(app, note));
+}
+
+/** Without `tick`, the checkboxes only show their state. */
+export function renderDescription(el: HTMLElement, app: App, lines: Line[], tick: ((mark: number, done: boolean) => void) | null): void {
+	for (const line of lines) {
+		const row = el.createDiv({ cls: `vault-calendar-line is-${line.kind}` });
+		let text: HTMLElement = row;
+		if (line.kind === 'todo' || line.kind === 'done') {
+			const { mark } = line;
+			// The whole line can be pressed. Links in it still open.
+			text = row.createEl('label');
+			const box = text.createEl('input', { type: 'checkbox' });
+			box.checked = line.kind === 'done';
+			box.disabled = !tick || mark === undefined;
+			if (tick && mark !== undefined) box.addEventListener('change', () => tick(mark, box.checked));
+		}
+		const words = text.createSpan();
+		for (const piece of line.pieces) addPiece(words, app, piece);
+	}
 }
 
 function section(el: HTMLElement, name: string): HTMLElement {

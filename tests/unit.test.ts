@@ -12,6 +12,7 @@ import { FakeGoogle } from './fake-google';
 import { Platform, setRequestUrl } from './obsidian-stub';
 
 const TEST = WRITABLE_CALENDARS[0] as string;
+const draft = () => ({ id: newEventId(), summary: 'Test', start: { dateTime: '2027-01-05T14:00:00Z' }, end: { dateTime: '2027-01-05T15:00:00Z' } });
 const client = { clientId: 'made-up-client-id-'.padEnd(71, 'x'), clientSecret: 'made-up-secret-'.padEnd(35, 'x') };
 let g: FakeGoogle;
 let visit: (url: string) => void;
@@ -105,12 +106,12 @@ test('the phone connects from the QR code without Node, then creates and deletes
 	delete (globalThis as unknown as { window: { require?: unknown } }).window.require;
 	const phone = device();
 	await phone.auth.adopt(decodeLogin(code));
-	const id = newEventId();
-	await phone.google.createEvent(TEST, { id });
-	assert.equal(g.events.size, 1);
-	await phone.google.deleteEvent(TEST, id);
-	await phone.google.deleteEvent(TEST, id);
-	assert.equal(g.events.size, 0);
+	const event = draft();
+	await phone.google.insert(TEST, event, 'none');
+	assert.equal(g.cal.seen(TEST).length, 1);
+	await phone.google.remove(TEST, event.id, undefined, 'none');
+	await phone.google.remove(TEST, event.id, undefined, 'none');
+	assert.equal(g.cal.seen(TEST).length, 0);
 	await assert.rejects(phone.auth.signIn(client), /on your Mac/);
 });
 
@@ -119,8 +120,11 @@ test('changes outside the test calendar never reach Google', async () => {
 	await auth.signIn(client);
 	const before = g.log.length;
 	for (const id of ['me@example.com', 'primary', `${TEST}/../primary`, '']) {
-		await assert.rejects(google.createEvent(id, { id: newEventId() }), /Blocked/);
-		await assert.rejects(google.deleteEvent(id, 'abcde'), /Blocked/);
+		await assert.rejects(google.insert(id, draft(), 'none'), /Blocked/);
+		await assert.rejects(google.patch(id, 'abcde', { summary: 'x' }, undefined, 'none'), /Blocked/);
+		await assert.rejects(google.remove(id, 'abcde', undefined, 'none'), /Blocked/);
+		await assert.rejects(google.move(id, 'abcde', TEST, 'none'), /Blocked/);
+		await assert.rejects(google.move(TEST, 'abcde', id, 'none'), /Blocked/);
 	}
 	assert.equal(g.log.length, before);
 });
@@ -128,11 +132,15 @@ test('changes outside the test calendar never reach Google', async () => {
 test('a create retried after a lost connection makes one event', async () => {
 	const { auth, google } = device();
 	await auth.signIn(client);
-	const id = newEventId();
-	g.dropAfterCreate = true;
-	await assert.rejects(google.createEvent(TEST, { id }), /connection lost/);
-	await google.createEvent(TEST, { id });
-	assert.equal(g.events.size, 1);
+	const event = draft();
+	g.cal.trouble = ['after'];
+	await google.insert(TEST, event, 'none');
+	assert.equal(g.cal.seen(TEST).length, 1);
+	g.cal.trouble = ['before', 'after'];
+	const second = draft();
+	await assert.rejects(google.insert(TEST, second, 'none'), /didn't confirm/);
+	await google.insert(TEST, second, 'none');
+	assert.equal(g.cal.seen(TEST).length, 2);
 });
 
 test('expired access renews once for parallel calls; a revoked sign-in is told apart from being offline', async () => {
