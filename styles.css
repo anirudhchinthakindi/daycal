@@ -527,6 +527,11 @@ textarea.is-measured {
 .daycal .fc .fc-event::after {
 	background: none !important;
 }
+/* FullCalendar lays these over an event that has the focus, where they would catch presses on a task's box. */
+.daycal .fc .fc-event::after,
+.daycal .fc .fc-event:not(.fc-event-selected)::before {
+	pointer-events: none;
+}
 .daycal .fc .fc-timegrid-event.fc-event-selected .fc-event-resizer {
 	width: 14px;
 	height: 14px;
@@ -1325,4 +1330,86 @@ button.daycal-note {
 }
 .is-mobile .daycal-note-link button {
 	min-height: 44px;
+}
+
+/* ---- Tasks, booking pages and reminders ---- */
+.daycal .fc .fc-event-main .daycal-tick,
+.daycal .fc .fc-event-main .daycal-tick input {
+	pointer-events: auto;
+}
+.daycal .daycal-tick {
+	position: relative;
+	margin-inline-end: 5px;
+}
+/* Easier to hit than the box looks, without covering the event's words. */
+.daycal .daycal-tick::after {
+	content: '';
+	position: absolute;
+	inset: -8px -5px -8px -7px;
+}
+.daycal .daycal-tick input {
+	--checkbox-size: 13px;
+	--checkbox-color: var(--daycal-color, var(--interactive-accent));
+	--checkbox-border-color: var(--daycal-color, var(--text-muted));
+	margin: 0;
+	vertical-align: -2px;
+}
+.daycal .fc .is-done .daycal-title {
+	text-decoration: line-through;
+	color: var(--text-muted);
+}
+.daycal-done-row {
+	margin-top: 8px;
+}
+.daycal-search-bar h2 {
+	flex: 1;
+	margin: 0;
+}
+.daycal-task {
+	display: flex;
+	align-items: flex-start;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+.daycal .daycal-task button.daycal-result {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+}
+.daycal-task > label {
+	display: flex;
+	flex: none;
+	padding: 10px 10px 10px 2px;
+}
+.daycal-task > label input {
+	margin: 0;
+}
+.daycal-task.is-done .daycal-result-title {
+	font-weight: var(--font-normal);
+	text-decoration: line-through;
+	color: var(--text-muted);
+}
+.daycal-task .is-overdue {
+	color: var(--text-error);
+}
+.is-narrow .daycal-task > label {
+	padding: 12px 14px 12px 4px;
+}
+.daycal-booking {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.daycal-booking a {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: var(--font-ui-small);
+}
+.daycal-sheet .daycal-booking a,
+.daycal-sheet .daycal-booking button {
+	min-height: 44px;
+	align-content: center;
+}
+.daycal-reminder {
+	font-weight: var(--font-semibold);
 }

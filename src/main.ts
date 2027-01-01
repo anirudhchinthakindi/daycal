@@ -1,12 +1,13 @@
 import { debounce, Notice, Platform, Plugin } from 'obsidian';
 import { Changes, type Waiting } from './data/changes';
 import type { EventLink } from './data/link';
-import { formatWhen } from './data/model';
+import { addDays, formatWhen } from './data/model';
 import { EventStore } from './data/store';
 import { Auth, PROTOCOL } from './google/auth';
 import { Editor } from './google/edit';
 import { GoogleCalendar } from './google/google';
 import { EventNotes } from './notes';
+import { Reminders } from './reminders';
 import { readSettings, type Settings, SettingsTab } from './settings';
 import { ConnectModal } from './ui/connect';
 import { askIn } from './ui/dialogs';
@@ -17,6 +18,10 @@ const SPLIT = 'daycal:split';
 /** Changes made without internet. Kept on this device only. */
 const QUEUE = 'daycal:queue';
 const SYNC_MS = 60_000;
+const REMIND_MS = 20_000;
+/** How often the next four weeks are fetched even when the calendar isn't on screen. Google allows reminders that far ahead. */
+const AHEAD_MS = 10 * 60_000;
+const AHEAD_DAYS = 28;
 
 export default class DayCal extends Plugin {
 	auth!: Auth;
@@ -48,6 +53,7 @@ export default class DayCal extends Plugin {
 		this.addRibbonIcon(ICON, 'Open calendar', () => void this.openCalendar());
 		this.addCommand({ id: 'open', name: 'Open calendar', icon: ICON, callback: () => void this.openCalendar() });
 		this.addCommand({ id: 'search', name: 'Search events', icon: 'search', callback: async () => (await this.openCalendar())?.openSearch() });
+		this.addCommand({ id: 'tasks', name: 'Show tasks', icon: 'circle-check-big', callback: async () => (await this.openCalendar())?.openTasks() });
 		this.addCommand({ id: 'create', name: 'Create event', icon: 'plus', callback: async () => (await this.openCalendar())?.create() });
 		this.addCommand({
 			id: 'open-event',
@@ -64,6 +70,14 @@ export default class DayCal extends Plugin {
 		this.registerDomEvent(window, 'online', sync);
 		this.registerDomEvent(activeDocument, 'visibilitychange', sync);
 		this.registerInterval(window.setInterval(sync, SYNC_MS));
+		const reminders = new Reminders(this.app, this.store, (e) => void this.openEvent(e));
+		const remind = () => {
+			if (this.auth.login) reminders.check();
+		};
+		this.app.workspace.onLayoutReady(() => void this.lookAhead().then(remind));
+		this.registerInterval(window.setInterval(remind, REMIND_MS));
+		this.registerInterval(window.setInterval(() => void this.lookAhead(), REMIND_MS));
+		this.register(() => reminders.stop());
 		const { metadataCache, vault, workspace } = this.app;
 		const draw = debounce(() => {
 			this.notes.showLinks((link) => void this.openEvent(link));
@@ -99,6 +113,16 @@ export default class DayCal extends Plugin {
 		if (sent) new Notice(sent === 1 ? '1 change synced.' : `${sent} changes synced.`);
 	}
 
+	private looked = 0;
+	/** Keeps the coming weeks fresh for reminders, whether or not the calendar is open. */
+	private async lookAhead(): Promise<void> {
+		// A Mac runs this behind other windows too. On an iPhone nothing runs then.
+		if (!this.auth.login || !navigator.onLine || Date.now() - this.looked < AHEAD_MS) return;
+		this.looked = Date.now();
+		const now = new Date();
+		await this.store.refresh(now, addDays(now, AHEAD_DAYS));
+	}
+
 	private views(): CalendarView[] {
 		return this.app.workspace.getLeavesOfType(VIEW_TYPE).flatMap((l) => (l.view instanceof CalendarView ? [l.view] : []));
 	}
@@ -112,8 +136,8 @@ export default class DayCal extends Plugin {
 		return leaf.view instanceof CalendarView ? leaf.view : null;
 	}
 
-	private async openEvent(link: EventLink): Promise<void> {
-		await (await this.openCalendar())?.openLink(link);
+	private async openEvent({ calendarId, id }: EventLink): Promise<void> {
+		await (await this.openCalendar())?.openLink({ calendarId, id });
 	}
 
 	openSettings(): void {

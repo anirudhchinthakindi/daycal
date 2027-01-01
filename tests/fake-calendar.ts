@@ -207,7 +207,7 @@ export class FakeCalendar {
 			const moving = this.list(calendar).filter((e) => e.id === id || e.recurringEventId === id);
 			this.events.set(calendar, this.list(calendar).filter((e) => !moving.includes(e)));
 			this.list(to).push(// The real one drops reminders, as a run of the live checks showed.
-				...moving.map(({ reminders: _, ...e }) => this.stamp(e as Raw)));
+				...moving.map(({ reminders: _, extendedProperties: _e, ...e }) => this.stamp(e as Raw)));
 			this.writes.push({ method: 'MOVE', calendar, id, send, body: { to } });
 			mail(old);
 			return ok(this.find(to, id));

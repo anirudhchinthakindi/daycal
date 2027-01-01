@@ -112,11 +112,18 @@ export class Changes {
 		}
 	}
 
-	async tick(shown: CalEvent, mark: number, done: boolean): Promise<Done> {
-		const change = { fields: { description: setTick(shown.description ?? '', mark, done) } };
+	tick(shown: CalEvent, mark: number, done: boolean): Promise<Done> {
+		return this.quietly(shown, { fields: { description: setTick(shown.description ?? '', mark, done) } }, () => this.editor.tick(shown, mark, done));
+	}
+
+	setDone(shown: CalEvent, done: boolean): Promise<Done> {
+		return this.quietly(shown, { done }, () => this.editor.setDone(shown, done));
+	}
+
+	private async quietly(shown: CalEvent, change: Change, now: () => Promise<Done>): Promise<Done> {
 		if (this.of(shown) || this.store.offline) return { ...this.later(shown, change, true), text: '' };
 		try {
-			return await this.editor.tick(shown, mark, done);
+			return await now();
 		} catch (e) {
 			if (!cutOff(e)) throw e;
 			return { ...this.later(shown, change, true, true), text: '' };

@@ -8,8 +8,18 @@ import { describe, type EventStore } from '../data/store';
 const WAIT_MS = 300;
 const MAX_SHOWN = 100;
 
+/** A list at the side whose events open in its place, with a way back. */
+export interface ListPane {
+	readonly el: HTMLElement;
+	/** What "Back to …" says. */
+	readonly name: string;
+	focus(): void;
+	stop(): void;
+}
+
 /** The search field and its results. Its element is kept while an event is open, so going back shows the same list. */
-export class SearchPane {
+export class SearchPane implements ListPane {
+	readonly name = 'results';
 	readonly el = createDiv({ cls: 'daycal-search' });
 	private input: HTMLInputElement;
 	private only: HTMLSelectElement;

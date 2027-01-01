@@ -1,6 +1,6 @@
 import { type Body, type GoogleCalendar, GoogleError, newEventId, type Send, timeOf, UnsureError } from './google';
 import { type EventLink, joinId, plannedAt, splitId } from '../data/link';
-import { type CalEvent, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
+import { type CalEvent, DONE, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
 import { canSplit, dayShift, endBefore, fitUntil, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from '../data/repeat';
 import type { Alter, EventStore } from '../data/store';
 
@@ -24,6 +24,8 @@ export interface Change {
 	guests?: { add: string[]; remove: string[] };
 	reply?: Reply;
 	meet?: 'add' | 'remove';
+	/** For a task, on this date only. */
+	done?: boolean;
 	calendarId?: string;
 }
 
@@ -179,12 +181,22 @@ export class Editor {
 
 	/** Ticks one checkbox, on one date only. Nobody is emailed. */
 	async tick(shown: CalEvent, mark: number, done: boolean): Promise<Done> {
-		const description = setTick(shown.description ?? '', mark, done);
-		return this.run((e) => (isSame(e, shown) ? { ...e, description } : e), [], async () => {
+		return this.quietly(shown, { fields: { description: setTick(shown.description ?? '', mark, done) } }, (now) => {
+			if ((now.description ?? '') !== (shown.description ?? '')) throw new Error('The description was just changed somewhere else. Look at it again, then tick the box.');
+		});
+	}
+
+	/** Marks a task as done or not, on one date only. Nobody is emailed. */
+	setDone(shown: CalEvent, done: boolean): Promise<Done> {
+		return this.quietly(shown, { done });
+	}
+
+	private quietly(shown: CalEvent, change: Change, check: (now: GoogleEvent) => void = () => {}): Promise<Done> {
+		return this.run((e) => (isSame(e, shown) ? { ...e, ...preview(change, e) } : e), [], async () => {
 			const now = await this.google.get(shown.calendarId, shown.id);
 			if (now.status === 'cancelled') throw new Error('This event was deleted.');
-			if ((now.description ?? '') !== (shown.description ?? '')) throw new Error('The description was just changed somewhere else. Look at it again, then tick the box.');
-			const saved = this.local(shown.calendarId, await this.google.patch(shown.calendarId, shown.id, { description }, now.etag, 'none'));
+			check(now);
+			const saved = this.local(shown.calendarId, await this.google.patch(shown.calendarId, shown.id, this.body(now, change, deviceZone()), now.etag, 'none'));
 			return { done: { text: '', event: saved }, keep: [replace(shown, saved), []] };
 		});
 	}
@@ -395,7 +407,9 @@ export class Editor {
 	/** Google drops a person's own settings, such as reminders, when an event changes calendars. This puts them back. */
 	private async restore(old: GoogleEvent, calendarId: string): Promise<void> {
 		const now = await this.google.get(calendarId, old.id);
-		const body = Object.fromEntries(OWN.flatMap((k) => (old[k] === undefined || (k === 'reminders' && old.reminders?.useDefault) || settingText(old[k]) === settingText(now[k]) ? [] : [[k, old[k]]])));
+		const body: Body = Object.fromEntries(OWN.flatMap((k) => (old[k] === undefined || (k === 'reminders' && old.reminders?.useDefault) || settingText(old[k]) === settingText(now[k]) ? [] : [[k, old[k]]])));
+		const done = old.extendedProperties?.private?.[DONE];
+		if (done && now.extendedProperties?.private?.[DONE] !== done) body.extendedProperties = { private: { [DONE]: done } };
 		if (Object.keys(body).length) await this.google.patch(calendarId, old.id, body, now.etag, 'none');
 	}
 
@@ -515,6 +529,7 @@ export class Editor {
 					}
 				: {}),
 			...(c.meet === 'add' ? meetRequest() : c.meet ? { conferenceData: null } : {}),
+			...(c.done === undefined ? {} : { extendedProperties: { private: { [DONE]: c.done ? '1' : '0' } } }),
 		};
 	}
 
@@ -591,6 +606,7 @@ export function preview(c: Change, e: CalEvent): Partial<CalEvent> {
 		...('location' in f ? { location: textOf(f.location) } : {}),
 		...(c.when ?? {}),
 		...(c.reply ? { reply: c.reply } : {}),
+		...(c.done === undefined ? {} : { done: c.done || undefined }),
 		...(c.meet === 'remove' ? { meeting: undefined, meet: undefined } : {}),
 		...(c.guests ? { guests: [...(e.guests ?? []), ...c.guests.add.map((name) => ({ name, status: 'needsAction' }))] } : {}),
 	};

@@ -1,4 +1,6 @@
 import { type App, setIcon } from 'obsidian';
+import type { BookingPage } from '../data/booking';
+import { pickBookingPage } from './booking';
 import { button, ChecklistEditor } from './checklist';
 import { reason } from './dialogs';
 import type { Change, When } from '../google/edit';
@@ -47,6 +49,7 @@ export class EventForm {
 		private app: App,
 		private input: FormInput,
 		private calendars: CalendarEntry[],
+		private bookingPages: BookingPage[],
 		private actions: { save: (change: Change) => Promise<void>; cancel: () => void },
 	) {
 		const { el } = this;
@@ -397,9 +400,17 @@ export class EventForm {
 			});
 		};
 		this.redraw.push(draw);
-		this.plus(el, 'Add link', () =>
+		const row = el.createDiv({ cls: 'daycal-in' });
+		this.plus(row, 'Add link', () =>
 			this.ask(el, [{ label: 'Address', type: 'url' }, { label: 'Name (optional)', type: 'text' }], ([url = '', name = '']) => {
 				this.links.push({ name, url: address(url) });
+				draw();
+			}),
+		);
+		if (!this.bookingPages.length) return;
+		const book = this.plus(row, 'Booking page', () =>
+			pickBookingPage(this.bookingPages, book, (p) => {
+				if (!this.links.some((l) => l.url === p.url)) this.links.push({ ...p });
 				draw();
 			}),
 		);

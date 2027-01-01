@@ -3,6 +3,7 @@ import type { Waiting } from '../data/changes';
 import { type CalEvent, formatWhen } from '../data/model';
 import type DayCal from '../main';
 import { button as plainButton, dragRow } from './checklist';
+import { renderBookingPages } from './booking';
 import { choose } from './dialogs';
 import type { CalendarView } from './view';
 
@@ -26,10 +27,10 @@ export class EventSheet extends Modal {
 		this.contentEl.empty();
 	}
 
-	show(e: CalEvent, back: (() => void) | null): void {
+	show(e: CalEvent, back: (() => void) | null, list = 'results'): void {
 		const scroll = this.contentEl.scrollTop;
 		this.clear(e.title);
-		if (back) this.contentEl.createEl('button', { text: 'Back to results', cls: 'daycal-plain' }).addEventListener('click', back);
+		if (back) this.contentEl.createEl('button', { text: `Back to ${list}`, cls: 'daycal-plain' }).addEventListener('click', back);
 		this.view.titleOf(this.contentEl, e);
 		this.view.fillEvent(this.contentEl, e);
 		this.contentEl.scrollTop = scroll;
@@ -99,6 +100,7 @@ export class CalendarsSheet extends Modal {
 
 	onOpen(): void {
 		renderCalendarList(this.contentEl.createDiv({ cls: 'daycal-calendars' }), this.view);
+		renderBookingPages(this.contentEl.createDiv(), this.view.bookingPages);
 	}
 }
 
@@ -152,6 +154,7 @@ const SHORTCUTS: Array<[string, string]> = [
 	['⌘D', 'Duplicate the open event'],
 	['⌘Z', 'Undo the last move or paste'],
 	['/', 'Search'],
+	['L', 'List your tasks'],
 	['⌘Enter', 'Save the form'],
 	['Esc', 'Close the panel'],
 	['?', 'Show this list'],

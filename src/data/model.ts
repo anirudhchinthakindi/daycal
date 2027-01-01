@@ -25,6 +25,8 @@ export interface CalEvent {
 	meet?: 'pending' | 'failed';
 	files?: Array<{ title: string; url: string }>;
 	reminders?: number[];
+	/** Ticked off, for events that are tasks. */
+	done?: boolean;
 	etag?: string;
 	/** Why the event itself can't be changed, apart from its calendar being view only. */
 	fixed?: string;
@@ -66,13 +68,17 @@ export interface GoogleEvent {
 	};
 	attachments?: Array<{ title?: string; fileUrl?: string }>;
 	reminders?: { useDefault?: boolean; overrides?: Array<{ method?: string; minutes?: number }> };
+	extendedProperties?: { private?: Record<string, string> };
 }
+
+/** Where Google keeps whether a task is done. Only this plugin shows it. */
+export const DONE = 'daycalDone';
 
 /** The parts of an event the plugin reads, so Google sends nothing more. */
 export const EVENT_FIELDS =
 	'id,etag,status,eventType,locked,guestsCanModify,organizer(self),originalStartTime,iCalUID,summary,description,location,colorId,transparency,visibility,start,end,recurringEventId,recurrence,hangoutLink,' +
 	'attendees(email,displayName,responseStatus,self,resource),' +
-	'conferenceData(conferenceSolution/name,createRequest/status/statusCode,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders';
+	'conferenceData(conferenceSolution/name,createRequest/status/statusCode,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders,extendedProperties/private';
 
 /** Google's own event colors, by colorId, as its apps show them. */
 const EVENT_COLORS = ['', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#039be5', '#616161', '#3f51b5', '#0b8043', '#d50000'];
@@ -122,6 +128,7 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 			? { files: e.attachments.flatMap((a) => (a.fileUrl && webUrl(a.fileUrl) ? [{ title: a.title || 'File', url: a.fileUrl }] : [])) }
 			: {}),
 		...(reminders.length ? { reminders } : {}),
+		...(e.extendedProperties?.private?.[DONE] === '1' ? { done: true } : {}),
 		...(e.etag ? { etag: e.etag } : {}),
 		...(whyFixed(e) ? { fixed: whyFixed(e) } : {}),
 	};

@@ -1,4 +1,8 @@
 import { Notice, Platform, PluginSettingTab, Setting } from 'obsidian';
+import { BOOKING_HELP, bookingUrl, type BookingPage, readBookingPages } from './data/booking';
+import { dayKey } from './data/model';
+import { readTaskCalendars, type TaskCalendars } from './data/tasks';
+import { readDevice, saveDevice } from './device';
 import { PROTOCOL, SignInError } from './google/auth';
 import type { CalendarEntry } from './google/google';
 import { liveChecks, type Result } from './google/livecheck';
@@ -18,9 +22,13 @@ export interface Settings {
 	noteFolder: string;
 	/** A note to start them from, or empty. */
 	noteTemplate: string;
+	/** Google booking pages to share. */
+	bookingPages: BookingPage[];
+	/** Calendars whose events can be ticked off. */
+	taskCalendars: TaskCalendars;
 }
 
-export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', noteFolder: 'Library/Event Notes', noteTemplate: '' };
+export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', noteFolder: 'Library/Event Notes', noteTemplate: '', bookingPages: [], taskCalendars: {} };
 
 const isZone = (zone: unknown): boolean => {
 	try {
@@ -33,7 +41,7 @@ const isZone = (zone: unknown): boolean => {
 /** Saved settings, with anything missing or damaged left at its default. */
 export function readSettings(data: unknown): Settings {
 	const saved = (data ?? {}) as Partial<Settings>;
-	const out = { ...DEFAULT_SETTINGS };
+	const out: Settings = { ...DEFAULT_SETTINGS, bookingPages: readBookingPages(saved.bookingPages), taskCalendars: readTaskCalendars(saved.taskCalendars) };
 	if ([0, 1, 6].includes(saved.weekStart ?? -1)) out.weekStart = saved.weekStart as number;
 	if (isZone(saved.secondZone)) out.secondZone = saved.secondZone as string;
 	for (const key of ['noteFolder', 'noteTemplate'] as const) if (typeof saved[key] === 'string') out[key] = saved[key];
@@ -68,6 +76,9 @@ export class SettingsTab extends PluginSettingTab {
 			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
 		}
 		this.showPreferences();
+		this.showReminders();
+		if (login) this.showTasks();
+		this.showBooking();
 		this.showNotes();
 		if (login && this.calendars.length) {
 			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
@@ -109,6 +120,66 @@ export class SettingsTab extends PluginSettingTab {
 					void this.plugin.saveSettings();
 				});
 			});
+	}
+
+	private showReminders(): void {
+		new Setting(this.containerEl).setName('Reminders').setHeading();
+		new Setting(this.containerEl)
+			.setName('Show reminders on this device')
+			.setDesc(
+				Platform.isMobile
+					? 'They show while Obsidian is open. iPhones pause apps in the background, so keep Google Calendar\'s own notifications on for the rest.'
+					: 'They show as notifications while Obsidian is running, even behind other windows. If none appear, allow notifications for Obsidian in System Settings.',
+			)
+			.addToggle((t) => t.setValue(readDevice(this.app).reminders).onChange((reminders) => saveDevice(this.app, { reminders })));
+	}
+
+	private showTasks(): void {
+		const { settings, store } = this.plugin;
+		new Setting(this.containerEl).setName('Tasks').setDesc('Events in the calendars you turn on here get a checkbox, and show up in a list of tasks. Google Calendar doesn\'t show the checkbox.').setHeading();
+		for (const c of store.calendars.filter((x) => x.canEdit))
+			new Setting(this.containerEl).setName(c.name).addToggle((t) =>
+				t.setValue(c.id in settings.taskCalendars).onChange((on) => {
+					// Kept apart from the old object, which an open view may still be reading.
+					const { [c.id]: _, ...rest } = settings.taskCalendars;
+					settings.taskCalendars = on ? { ...rest, [c.id]: dayKey(new Date()) } : rest;
+					void this.plugin.saveSettings();
+				}),
+			);
+	}
+
+	private showBooking(): void {
+		const { settings } = this.plugin;
+		const el = this.containerEl;
+		const help = createFragment();
+		help.appendText('Pages where other people book time with you. Make one in Google Calendar, then paste its link here to copy it or add it to events. ');
+		help.createEl('a', { text: 'How to make one', href: BOOKING_HELP });
+		new Setting(el).setName('Booking pages').setDesc(help).setHeading();
+		const save = (pages: BookingPage[]) => {
+			settings.bookingPages = pages;
+			void this.plugin.saveSettings();
+			this.display();
+		};
+		for (const page of settings.bookingPages)
+			new Setting(el)
+				.setName(page.name)
+				.setDesc(page.url)
+				.addExtraButton((b) => b.setIcon('trash-2').setTooltip(`Remove ${page.name}`).onClick(() => save(settings.bookingPages.filter((p) => p !== page))));
+		let name = '', url = '';
+		new Setting(el)
+			.setName('Add a booking page')
+			.addText((t) => t.setPlaceholder('Name').onChange((v) => (name = v.trim())))
+			.addText((t) => {
+				t.inputEl.type = 'url';
+				t.setPlaceholder('https://calendar.app.google/…').onChange((v) => (url = v));
+			})
+			.addButton((b) =>
+				b.setButtonText('Add').onClick(() => {
+					const good = bookingUrl(url);
+					if (!good) new Notice('That isn\'t a Google booking page link. It starts with calendar.app.google or calendar.google.com.');
+					else save([...settings.bookingPages.filter((p) => p.url !== good), { name: name || 'Booking page', url: good }]);
+				}),
+			);
 	}
 
 	private showNotes(): void {

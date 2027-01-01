@@ -48,6 +48,8 @@ export interface PanelActions {
 	calendars: CalendarEntry[];
 	tick: (mark: number, done: boolean) => void;
 	move: (calendarId: string) => void;
+	/** For an event in a calendar of tasks. */
+	task?: (done: boolean) => void;
 	/** Missing when there is no invitation to answer here. */
 	reply?: (reply: Reply) => void;
 	edit: (field?: Field, spot?: Spot) => void;
@@ -74,6 +76,15 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 		for (const c of actions.calendars) pick.createEl('option', { text: c.name, value: c.id });
 		pick.value = e.calendarId;
 		pick.addEventListener('change', () => actions.move(pick.value));
+	}
+	const { task } = actions;
+	if (task || (e.done && locked)) {
+		const label = el.createEl('label', { cls: 'daycal-check daycal-done-row' });
+		const box = label.createEl('input', { type: 'checkbox' });
+		box.checked = !!e.done;
+		box.disabled = !!locked;
+		label.createSpan({ text: 'Done' });
+		box.addEventListener('change', () => task?.(box.checked));
 	}
 	if (locked) el.createEl('p', { cls: 'daycal-muted daycal-why', text: locked });
 	else {

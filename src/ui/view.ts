@@ -12,7 +12,9 @@ import { type EventLink, sameEvent } from '../data/link';
 import type DayCal from '../main';
 import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from '../data/model';
 import { type Field, pressable, renderEvent, type Spot } from './panel';
-import { SearchPane } from './searchpane';
+import { type ListPane, SearchPane } from './searchpane';
+import { TaskPane } from './taskpane';
+import { renderBookingPages } from './booking';
 import { Slider } from './slide';
 import { type Action, bubble, onHold, skipNextClick } from './hold';
 import { dragging, SLIDING, sliding } from './gridkit';
@@ -67,7 +69,8 @@ export class CalendarView extends ItemView {
 	private selected: CalEvent | null = null;
 	private sheet: EventSheet | null = null;
 	private form: EventForm | null = null;
-	private search: SearchPane | null = null;
+	/** Search results or tasks, kept while one of their events is open. */
+	private list: ListPane | null = null;
 	private slider: Slider | null = null;
 	/** The view the slider was last measured for. */
 	private measured = '';
@@ -78,8 +81,8 @@ export class CalendarView extends ItemView {
 	private clip: { event: CalEvent; cut: boolean; full: Promise<GoogleEvent | null> } | null = null;
 	private closeMenu: (() => void) | null = null;
 	private mouse: [number, number] = [0, 0];
-	/** True while an opened event came from the search results, so there is a list to go back to. */
-	private fromSearch = false;
+	/** True while an opened event came from a list, so there is a list to go back to. */
+	private fromList = false;
 	private els!: Record<'title' | 'status' | 'strip' | 'mini' | 'calendars' | 'pane' | 'grid' | 'side' | 'views', HTMLElement>;
 
 	constructor(
@@ -102,6 +105,7 @@ export class CalendarView extends ItemView {
 		for (const name of ['ArrowLeft', 'k']) key(name, () => this.turn(-1));
 		for (const name of ['ArrowRight', 'j']) key(name, () => this.turn(1));
 		key('/', () => void this.openSearch());
+		key('l', () => void this.openTasks());
 		key('c', () => void this.create());
 		key('e', () => this.onSelected((e) => void this.edit(e)));
 		for (const name of ['Delete', 'Backspace']) key(name, () => this.onSelected((e) => void this.remove(e)));
@@ -158,7 +162,7 @@ export class CalendarView extends ItemView {
 	async onClose(): Promise<void> {
 		this.form = null;
 		this.sheet?.close();
-		this.search?.stop();
+		this.list?.stop();
 		window.clearTimeout(this.soon);
 		this.slider?.stop();
 		this.calendar?.destroy();
@@ -192,9 +196,9 @@ export class CalendarView extends ItemView {
 		this.slider = null;
 		this.measured = '';
 		this.calendar?.destroy();
-		this.search?.stop();
-		this.search = null;
-		this.fromSearch = false;
+		this.list?.stop();
+		this.list = null;
+		this.fromList = false;
 		this.phone = this.isNarrow();
 		this.zone = zoneNow();
 		forgetFormats();
@@ -208,6 +212,7 @@ export class CalendarView extends ItemView {
 		const mini = make(left, 'mini');
 		left.createEl('h3', { text: 'Calendars' });
 		const calendars = make(left, 'calendars');
+		renderBookingPages(left, this.plugin.settings.bookingPages);
 		plainButton(left, { text: 'Keyboard shortcuts', cls: 'daycal-plus' }).addEventListener('click', () => new ShortcutsModal(this.app).open());
 		const main = make(el, 'main');
 		const bar = make(main, 'bar');
@@ -224,6 +229,7 @@ export class CalendarView extends ItemView {
 		bar.createEl('button', { text: 'Today', cls: 'daycal-plain' }).addEventListener('click', () => this.goTo(new Date()));
 		const wide = this.phone ? null : make(bar, 'views');
 		button('Search events', 'search', () => void this.openSearch());
+		if (this.hasTasks) button('Tasks', 'circle-check-big', () => void this.openTasks());
 		if (this.phone) button('Choose calendars', 'list-checks', () => new CalendarsSheet(this).open());
 		button('Create event', 'plus', () => void this.create());
 		const status = make(main, 'status');
@@ -360,7 +366,10 @@ export class CalendarView extends ItemView {
 			moreLinkClick: () => void window.setTimeout(() => this.keepPopoverIn()),
 			...(secondZone && !this.phone ? { slotLabelContent: (a) => ({ domNodes: twoZones(a.text, a.date, this.calendar?.view.activeStart, secondZone) }) } : {}),
 			events: (range, done) => done(this.plugin.store.events(range.start, range.end).map((e) => this.toInput(e))),
-			eventContent: (a) => ({ domNodes: eventText(a) }),
+			eventContent: (a) => {
+				const e = a.event.extendedProps.source as CalEvent | undefined;
+				return { domNodes: eventText(a, e && this.isTask(e) ? (x, done) => this.setDone(x, done) : undefined) };
+			},
 			eventDidMount: ({ el, event }) => {
 				events.set(el, event.extendedProps.source as CalEvent);
 				const e = event.extendedProps.source as CalEvent | undefined;
@@ -415,6 +424,7 @@ export class CalendarView extends ItemView {
 			tint: e.color ?? this.entry(e)?.color ?? '#616161',
 			classNames: [
 				...(past ? ['is-past'] : []),
+				...(e.done ? ['is-done'] : []),
 				...(this.clip?.cut && this.clip.event.id === e.id && this.clip.event.calendarId === e.calendarId ? ['is-cut'] : []),
 				...(e.reply === 'declined' ? ['is-declined'] : e.reply === 'tentative' || e.reply === 'needsAction' ? ['is-unsure'] : []),
 				...(this.selected && this.selected.id === e.id && this.selected.calendarId === e.calendarId ? ['is-selected'] : []),
@@ -639,6 +649,9 @@ export class CalendarView extends ItemView {
 		if (shown) this.refresh();
 	}
 
+	get bookingPages() {
+		return this.plugin.settings.bookingPages;
+	}
 	get store() {
 		return this.plugin.store;
 	}
@@ -928,7 +941,7 @@ export class CalendarView extends ItemView {
 
 	private openForm(input: FormInput, save: (change: Change) => Promise<Done>): EventForm {
 		if (!input.event) this.selected = null;
-		const form = (this.form = new EventForm(this.app, input, this.store.open, {
+		const form = (this.form = new EventForm(this.app, input, this.store.open, this.plugin.settings.bookingPages, {
 			save: async (change) => {
 				let done: Done;
 				try {
@@ -1011,11 +1024,11 @@ export class CalendarView extends ItemView {
 
 	private clearSide(back?: (() => void) | null): HTMLElement {
 		const { side } = this.els;
-		this.search?.el.detach();
+		this.list?.el.detach();
 		side.empty();
 		side.addClass('is-open');
 		const bar = side.createDiv({ cls: 'daycal-side-bar' });
-		if (back) bar.createEl('button', { text: 'Back to results', cls: 'daycal-plain' }).addEventListener('click', back);
+		if (back) bar.createEl('button', { text: `Back to ${this.list?.name ?? 'results'}`, cls: 'daycal-plain' }).addEventListener('click', back);
 		const x = bar.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Close' } });
 		setIcon(x, 'x');
 		x.addEventListener('click', () => this.closeSide());
@@ -1024,7 +1037,7 @@ export class CalendarView extends ItemView {
 
 	private async openEvent(e: CalEvent): Promise<void> {
 		if (!(await this.leave())) return;
-		this.fromSearch = false;
+		this.fromList = false;
 		this.showEvent(this.latest(e));
 	}
 
@@ -1082,7 +1095,7 @@ export class CalendarView extends ItemView {
 			return;
 		}
 		this.sheet?.close();
-		this.fromSearch = false;
+		this.fromList = false;
 		const start = toDate(found.start);
 		this.goTo(start, found.allDay ? new Date() : start);
 		this.showEvent(found);
@@ -1096,9 +1109,9 @@ export class CalendarView extends ItemView {
 		this.panel = this.panelKey(e);
 		if (!this.store.locked(e) && !this.store.offline && !this.changes.of(e)) this.fetchFull(e);
 		if (!same) this.update();
-		const back = this.fromSearch && this.search ? () => this.backToResults() : null;
+		const back = this.fromList && this.list ? () => this.backToResults() : null;
 		if (this.phone) {
-			this.openSheet().show(e, back);
+			this.openSheet().show(e, back, this.list?.name);
 			return;
 		}
 		const boxes = () => Array.from(this.els.side.querySelectorAll('input'));
@@ -1127,6 +1140,7 @@ export class CalendarView extends ItemView {
 			locked: store.locked(e),
 			calendars: store.open,
 			tick: (mark, done) => void this.act(() => this.changes.tick(this.latest(e), mark, done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e))),
+			...(this.isTask(e) ? { task: (done) => this.setDone(e, done) } : {}),
 			move: (calendarId) => void this.change(e, { calendarId }),
 			...(store.lockedReply(e) ? {} : { reply: (reply) => void this.change(e, { reply }) }),
 			edit: (field, spot) => void this.edit(e, field, spot),
@@ -1145,27 +1159,51 @@ export class CalendarView extends ItemView {
 	}
 
 	async openSearch(): Promise<void> {
+		await this.openList('results', () => new SearchPane(this.store, this.plugin.google, (e) => this.openResult(e), () => this.closeSide()));
+	}
+
+	get hasTasks(): boolean {
+		return !!Object.keys(this.plugin.settings.taskCalendars).length;
+	}
+
+	async openTasks(): Promise<void> {
+		if (!this.hasTasks) return void new Notice('Choose which calendars hold your tasks in this plugin\'s settings.');
+		await this.openList('tasks', () => new TaskPane(this.store, () => this.plugin.settings.taskCalendars, (e) => this.openResult(e), (e, done) => this.setDone(e, done), () => this.closeSide()));
+	}
+
+	private async openList(name: string, make: () => ListPane): Promise<void> {
 		if (!(await this.leave())) return;
 		this.sheet?.close();
-		this.fromSearch = false;
+		this.fromList = false;
 		this.selected = null;
-		this.search ??= new SearchPane(this.store, this.plugin.google, (e) => this.openResult(e), () => this.closeSide());
-		this.attachSearch();
-		this.search.focus();
+		if (this.list?.name !== name) {
+			this.list?.stop();
+			this.list = make();
+		}
+		this.attachList();
+		this.list?.focus();
 		this.update();
 	}
 
-	private attachSearch(): void {
+	/** True for events that can be ticked off as tasks. */
+	private isTask(e: CalEvent): boolean {
+		return e.calendarId in this.plugin.settings.taskCalendars && !this.store.locked(e);
+	}
+	private setDone(e: CalEvent, done: boolean): void {
+		void this.act(() => this.changes.setDone(this.latest(e), done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e)));
+	}
+
+	private attachList(): void {
 		const { side } = this.els;
 		side.empty();
 		side.addClass('is-open');
-		if (this.search) side.append(this.search.el);
+		if (this.list) side.append(this.list.el);
 	}
 
 	private openResult(e: CalEvent): void {
-		const list = this.search?.el.querySelector('.daycal-results');
+		const list = this.list?.el.querySelector('.daycal-results');
 		this.resultsAt = list?.scrollTop ?? 0;
-		this.fromSearch = true;
+		this.fromList = true;
 		if (this.phone) this.els.side.removeClass('is-open');
 		const start = toDate(e.start);
 		this.goTo(start, e.allDay ? new Date() : start);
@@ -1176,10 +1214,10 @@ export class CalendarView extends ItemView {
 
 	private backToResults(): void {
 		this.sheet?.close();
-		this.fromSearch = false;
+		this.fromList = false;
 		this.selected = null;
-		this.attachSearch();
-		const list = this.search?.el.querySelector('.daycal-results');
+		this.attachList();
+		const list = this.list?.el.querySelector('.daycal-results');
 		if (list) list.scrollTop = this.resultsAt;
 		this.update();
 	}
@@ -1188,15 +1226,15 @@ export class CalendarView extends ItemView {
 	private closeSide(): false | undefined {
 		if (!this.els.side.hasClass('is-open')) return undefined;
 		if (this.form) void this.leave().then((left) => left && this.shutSide());
-		else if (this.fromSearch && this.selected) this.backToResults();
+		else if (this.fromList && this.selected) this.backToResults();
 		else this.shutSide();
 		return false;
 	}
 
 	private shutSide(): void {
-		this.search?.stop();
-		this.search = null;
-		this.fromSearch = false;
+		this.list?.stop();
+		this.list = null;
+		this.fromList = false;
 		this.selected = null;
 		this.els.side.removeClass('is-open');
 		this.els.side.empty();
