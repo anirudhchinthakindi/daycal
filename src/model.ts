@@ -1,3 +1,5 @@
+import { NOTE_VAULTS } from './local';
+
 export interface Guest {
 	name: string;
 	status: string;
@@ -165,12 +167,11 @@ export function webUrl(raw: string): URL | null {
 	}
 }
 
-/** The vault file named by an imported event's link to its note in Main, or null. */
+/** The vault file named by an imported event's link to its note, or null. */
 export function notePath(raw: string): string | null {
 	try {
 		const url = new URL(raw);
-		// Imported events may still use Main's old name.
-		if (url.protocol !== 'obsidian:' || url.host !== 'open' || !['Main', 'Old Main'].includes(url.searchParams.get('vault') ?? '')) return null;
+		if (url.protocol !== 'obsidian:' || url.host !== 'open' || !NOTE_VAULTS.includes(url.searchParams.get('vault') ?? '')) return null;
 		return url.searchParams.get('file') || null;
 	} catch {
 		return null;

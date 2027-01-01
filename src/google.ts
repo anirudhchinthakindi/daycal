@@ -1,13 +1,9 @@
 // The request wrapper is adapted from Google Calendar Tasks Sync (MIT, see THIRD_PARTY_NOTICES.md).
 import { requestUrl } from 'obsidian';
+import { WRITABLE_CALENDARS } from './local';
 import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, modernColor, toDate } from './model';
 
 const API = 'https://www.googleapis.com/calendar/v3';
-
-/** The only calendars this plugin may change until editing is approved: "Obsidian Calendar Test". */
-export const WRITABLE_CALENDARS: readonly string[] = [
-	'test-calendar@group.calendar.google.com',
-];
 
 export class GoogleError extends Error {
 	constructor(

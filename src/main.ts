@@ -1,7 +1,8 @@
 import { Modal, Notice, Platform, Plugin, PluginSettingTab, Setting } from 'obsidian';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, PROTOCOL, SignInError } from './auth';
-import { type CalendarEntry, GoogleCalendar, newEventId, WRITABLE_CALENDARS } from './google';
+import { type CalendarEntry, GoogleCalendar, newEventId } from './google';
+import { WRITABLE_CALENDARS } from './local';
 import { EventStore } from './store';
 import { CalendarView, ICON, VIEW_TYPE } from './view';
 
@@ -214,21 +215,22 @@ class SignInTab extends PluginSettingTab {
 				}`,
 			)
 			.addButton((b) => b.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check()));
-		new Setting(el)
-			.setName('Test event')
-			.setDesc('Creates one event an hour from now in "Obsidian Calendar Test", then lets you delete it.')
-			.addButton((b) =>
-				b
-					.setButtonText('Create')
-					.setDisabled(this.busy || !!this.testEventId)
-					.onClick(() => this.run('Creating…', () => this.createTestEvent())),
-			)
-			.addButton((b) =>
-				b
-					.setButtonText('Delete')
-					.setDisabled(this.busy || !this.testEventId)
-					.onClick(() => this.run('Deleting…', () => this.deleteTestEvent())),
-			);
+		if (WRITABLE_CALENDARS.length)
+			new Setting(el)
+				.setName('Test event')
+				.setDesc('Creates one event an hour from now in the test calendar, then lets you delete it.')
+				.addButton((b) =>
+					b
+						.setButtonText('Create')
+						.setDisabled(this.busy || !!this.testEventId)
+						.onClick(() => this.run('Creating…', () => this.createTestEvent())),
+				)
+				.addButton((b) =>
+					b
+						.setButtonText('Delete')
+						.setDisabled(this.busy || !this.testEventId)
+						.onClick(() => this.run('Deleting…', () => this.deleteTestEvent())),
+				);
 		if (Platform.isDesktopApp)
 			new Setting(el)
 				.setName('Connect iPhone')

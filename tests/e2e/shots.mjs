@@ -22,7 +22,7 @@ try {
     await shot(`event-${t}`);
     await page.keyboard.press('Escape');
     await page.getByLabel('Search events').first().click();
-    await page.getByPlaceholder('Search events').fill('lab');
+    await page.getByPlaceholder('Search events').fill('museum');
     await sleep(1200);
     await shot(`search-${t}`);
     await page.locator('.vault-calendar-result', { hasText: 'Museum tour' }).click();
