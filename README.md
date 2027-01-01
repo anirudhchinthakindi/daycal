@@ -1,10 +1,15 @@
 # DayCal
 
-DayCal lets you view, search and edit your Google Calendar inside Obsidian on a Mac and an iPhone. Google keeps the events. The plugin talks to Google directly, so there is no server in between and no copy of your events in your vault.
+DayCal lets you view, search and edit your Google Calendar inside Obsidian on a Mac and an iPhone. It can show your iCloud calendars next to it. Google and iCloud keep the events, and the plugin talks to each of them directly, with no server in between.
 
-I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It is a personal project, so it isn't in Obsidian's community plugin list and you build it yourself.
+I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It isn't in Obsidian's community plugin list yet, so for now you build it yourself.
 
-For now it only changes calendars that you list by ID when you build it, and every other calendar is view only. I'm testing it on two spare calendars before I let it touch my real ones. Version 0.4.0 adds event notes.
+What it needs, and what it connects to:
+
+- A Google account, and a free Google sign-in that you create for yourself (steps below). iCloud calendars are optional and need an Apple account.
+- Network access to Google (`accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`), and to iCloud's calendar server if you connect it. Nothing is sent anywhere else, and there is no analytics.
+
+Version 0.5.0 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -18,13 +23,14 @@ On a Mac:
 - Every calendar on your Google account in its Google color, each with a checkbox to hide it. Drag the dots beside a name to reorder the list. Each device keeps its own order.
 - Sideways trackpad scrolling that slides the days along with your fingers. A week can stop on any day, so you can look at Thursday to Wednesday. The month and agenda turn a page at a time.
 - An optional second time zone column.
+- An optional item in the menu bar with your next event, and a menu with today's events and a Join link.
 
 On an iPhone:
 
 - Day, 3-day and agenda views. Swipe to change days.
 - Pinch up or down to change how tall the hours are.
 - Tap an event to open its details in a sheet.
-- Hold an empty time to create an event, or hold an event to drag it.
+- Hold an empty time to create an event. Hold an event to select it, with a menu above it for Cut, Copy, Duplicate and Delete. Keep holding to drag it, or pull its edges to change the time.
 - A link you can put on the Home Screen to open the calendar.
 
 On both:
@@ -34,12 +40,17 @@ On both:
 - A red line at the current time, with the time beside it. Events that have ended are grayed out.
 - Checklists in descriptions, written as `- [ ] item` or `- [x] item`. On a calendar you can edit, click a box to tick it.
 - One Join button for Zoom, Microsoft Teams or Google Meet. It checks the link's real host name, so a lookalike address doesn't get a button.
-- Saved events when you're offline, with the time of the last update.
+- Editing without internet. Changes wait on the device and are sent when you're back online.
+- Tasks: pick the calendars that hold them, and their events get a checkbox and a list.
+- Reminders while Obsidian is open.
+- Links to your Google booking pages, ready to copy or add to an event.
 
 <p>
   <img src="docs/mac-edit-light.png" alt="Editing an event on a Mac" width="560">
   <img src="docs/phone-timeGridDay-light.png" alt="Day view at iPhone size" width="190">
   <img src="docs/phone-edit-light.png" alt="Editing an event at iPhone size" width="190">
+  <img src="docs/phone-hold-light.png" alt="The menu above a held event at iPhone size" width="190">
+  <img src="docs/phone-tasks-light.png" alt="The task list at iPhone size" width="190">
 </p>
 
 ## Editing events
@@ -56,6 +67,7 @@ The form has these fields:
 - Links
 - A Google Meet link, or a pasted link from Zoom, Teams or anything else. The form shows the link, and the X beside it takes it off the event
 - Location, guests and reminders
+- A booking page link, if you saved one in the settings
 
 Repeating events ask whether to change this event, this and following events, or all of them.
 
@@ -67,7 +79,39 @@ Google has some rules the plugin can't get around:
 
 - One date of a repeating event can't move to another calendar. The whole series moves.
 - Birthdays, focus time and out of office events stay in the calendar they were made in.
-- Editing needs a connection. When you're offline, the buttons are off and nothing is queued for later.
+
+### Without internet
+
+You can create, change, move and delete events offline. They show up right away, and a line at the top says how many changes are waiting. Press it to see the list, where you can also drop a change.
+
+When the connection is back, each change is sent once. If the event was changed somewhere else in the meantime, or if its guests might get an email, the plugin asks before it sends that change. Waiting changes stay on the device they were made on, so open Obsidian there again to send them.
+
+Moving an event between Google and iCloud needs a connection.
+
+## Tasks
+
+If you keep tasks as events, turn on their calendars under Tasks in the plugin's settings. Each event in them gets a checkbox on the calendar and in its panel. The task list shows what is overdue, due today, in the next 7 days and later. Open it with the checklist button next to the search button, or with the "Show tasks" command.
+
+Google Calendar's own app doesn't show the checkbox. The plugin stores it in a private field of the event.
+
+## iCloud calendars
+
+1. Make an [app-specific password](https://support.apple.com/121539) for your Apple account. Your account needs two-factor authentication.
+2. In the plugin's settings, enter your Apple account email and that password under iCloud calendars, and click Connect. Do this on each device.
+
+Never enter your Apple account's own password. The plugin rejects anything that isn't shaped like an app-specific one.
+
+iCloud works a little differently from Google:
+
+- iCloud emails guests by itself whenever an event changes, and an app can't turn that off. So events with guests are view only, and you can't add guests to an iCloud event.
+- An event can move between Google and iCloud. The plugin makes the copy first and deletes the original after that. Event colors don't come along, attached files become links, and there is no Undo.
+- A repeating event in which single dates were changed can't cross over.
+
+Make a calendar named `DayCal Test` in iCloud to get a button that tries every kind of change on it. It only touches that calendar. I've tested this part against a stand-in for iCloud, not the real one yet.
+
+## Booking pages
+
+Google's [booking pages](https://support.google.com/calendar/answer/10729749) let people pick a time with you. Google has no way for other apps to list them, so make the page in Google Calendar and add its link in the plugin's settings. Then you can copy it from the calendar list, or put it in an event's description.
 
 ## Event notes
 
@@ -118,11 +162,11 @@ npm ci
 npm run build
 ```
 
-This makes `main.js`. Without a `local.json` file, the build can only read your calendars. That is enough for viewing and searching.
+This makes `main.js`. It can change every calendar that Google lets you edit.
 
-To edit events, copy `local.example.json` to `local.json`, put the IDs of the calendars you want to change in `writableCalendars`, and build again. A calendar's ID is in Google Calendar on the web, under that calendar's settings, in Integrate calendar. The plugin refuses to change any calendar that isn't in the list. Git ignores `local.json`, so your calendar IDs stay on your computer.
+To try it without risk, make a test copy first. Copy `local.example.json` to `local.json`, put the IDs of one or two spare calendars in `writableCalendars`, and build again. A calendar's ID is in Google Calendar on the web, under that calendar's settings, in Integrate calendar. A test copy refuses to change any calendar that isn't in the list, iCloud ones included. Git ignores `local.json`, so your calendar IDs stay on your computer.
 
-Start with two spare calendars. When two or more are listed, the plugin's settings show a Run checks button. It creates, changes, moves and deletes its own events in the first two, compares the results with what Google saved, and cleans up. It emails no one.
+With two or more listed, the plugin's settings show a Run checks button. It creates, changes, moves and deletes its own events in the first two, compares the results with what Google saved, and cleans up. It emails no one. `npm run build -- --release` ignores the list and makes the copy for daily use.
 
 `noteVaults` in the same file is optional. Put your vault's name there if your events contain `obsidian://open` links to notes, and the plugin will show them as note links.
 
@@ -163,31 +207,41 @@ For a Home Screen icon on the iPhone, copy the link from the plugin's settings. 
 
 ## Widgets and alerts
 
-An Obsidian plugin can't make iPhone widgets, and iOS pauses Obsidian soon after you leave it, so the plugin can't send reminders either. Google's own Calendar app covers both, since the events are the same. Install it, sign in with the same account, and turn on its notifications. Google explains [how to add its widgets](https://support.google.com/calendar/answer/10249848?hl=en&co=GENIE.Platform%3DiOS).
+Reminders show as notifications on the Mac while Obsidian is running, even behind other windows. iOS pauses Obsidian soon after you leave it, so on the iPhone they only show while it's open. For alerts that always arrive, install Google's own Calendar app, sign in with the same account and turn on its notifications.
+
+An Obsidian plugin can't make iPhone widgets. There are two ways around that:
+
+- Google's Calendar app has [Home Screen and Lock Screen widgets](https://support.google.com/calendar/answer/10249848?hl=en&co=GENIE.Platform%3DiOS), and it shows the same events.
+- The plugin can keep a note with the next 7 days, which [Obsidian's own View note widget](https://obsidian.md/help/widgets) can show. That widget needs iOS 18 or later. Turn on "Keep an agenda note" in the plugin's settings, on one device only. The note is only as fresh as the last time Obsidian was running there.
+
+The agenda note is called `Calendar agenda.md` at first. You can rename or move it, and the plugin follows. Anything you type in it gets replaced. If you already have a note with that name, the plugin leaves it alone and tells you.
+
+The menu bar item is off until you turn it on in the settings. It's there while an Obsidian window with the vault is open.
 
 ## Privacy and safety
 
-- The plugin contacts Google only. It has no analytics.
-- Your sign-in is kept in Obsidian's secret storage on each device. It is never written to the vault, which matters if the vault syncs.
-- Saved events stay in Obsidian's local storage on the device. Disconnect clears them.
+- The plugin contacts Google, and iCloud if you connect it. It has no analytics.
+- Your Google sign-in and your iCloud app-specific password are kept in Obsidian's secret storage on each device. They are never written to the vault, which matters if the vault syncs.
+- Saved events and waiting changes stay in Obsidian's local storage on the device. Disconnect clears them.
+- Event titles end up in the vault only if you make a note from an event or turn on the agenda note.
 - It asks Google for two permissions: read and change events (`calendar.events`), and see your list of calendars (`calendar.calendarlist.readonly`).
 - Event text is treated as untrusted. It is never inserted as raw HTML. Links open only if they are `http`, `https`, or a note link to a vault you listed.
-- The code refuses to write to a calendar that isn't in your `local.json`.
+- A test copy refuses to write to a calendar that isn't in its list.
 
-Disconnect signs out one device. To sign out all of them, remove the app in your [Google account's connections](https://myaccount.google.com/connections).
+Disconnect signs out one device, from iCloud too. To sign out all of them, remove the app in your [Google account's connections](https://myaccount.google.com/connections). For iCloud, delete the app-specific password in your Apple account.
 
 ## Update, reconnect or remove
 
 To update, pull the new code, run `npm ci` and `npm run build`, copy the three files again, and restart Obsidian.
 
-If the sign-in stops working, click Disconnect, then sign in again on the Mac. Show a new code to reconnect the phone.
+If the sign-in stops working, check that no changes are waiting to be sent, because Disconnect drops them after asking. Then click Disconnect and sign in again on the Mac. Show a new code to reconnect the phone.
 
-To remove the plugin, click Disconnect on each device first. Then uninstall it from Settings > Community plugins. Your Google events aren't affected.
+To remove the plugin, click Disconnect on each device first. Then uninstall it from Settings > Community plugins. Your events aren't affected. Event notes and the agenda note stay in your vault.
 
 ## Known limits
 
-- Being offline is view only.
-- Editing is still limited to two spare calendars. All 17 live checks passed on them with version 0.3.2.
+- All 17 live editing checks passed on two spare Google calendars with version 0.3.2. They haven't been run again with 0.5.0, and the iCloud ones haven't been run at all.
+- Only Google and iCloud are supported. Creating Zoom or Teams meetings isn't, but you can paste their links.
 - A series split with "this and following" becomes two series in Google, so a later change to all events reaches only one of them. A note for every date stays with the earlier dates.
 - I've used it on one Mac and one iPhone. Windows, Linux, Android and iPad are untested.
 - Google says Personal apps skip the 7-day sign-in expiry that test apps have. The first 8-day check is due on January 9, 2027, so I can't confirm it yet.
@@ -200,22 +254,21 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 | 1 | Sign in on the Mac and connect the iPhone | Done |
 | 2 | Views, search and the event panel | Done |
 | 3 | Create, edit, move and delete events, including repeating events and guests | Done on spare calendars |
-| 4 | Link events to notes, then review the whole design | Built, in review |
-| 5 | Install in my main vault and use it for a week | Planned |
+| 4 | Link events to notes, then review the whole design | Done |
+| 5 | Offline editing, tasks, reminders, iCloud and the rest of version 0.5.0. Then install it in my main vault and use it for a week | Built, not installed yet |
 | 6 | Submit it to Obsidian's community plugin directory | Planned |
-
-Booking pages, creating Zoom or Teams meetings, offline editing and other calendar services aren't planned.
 
 ## Development
 
 ```sh
 npm run build   # type-check, then bundle main.js
-npm test        # bundle main.js, then run the tests against a fake Google server
+npm run lint    # Obsidian's own rules for plugins
+npm test        # bundle main.js, then run the tests against a fake Google and iCloud
 ```
 
-The tests never contact Google. There are 92. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
+The tests never contact Google or Apple. There are 142. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
 
-`tests/e2e` runs the real Obsidian app on Linux with a fake Google behind it. It needs `xvfb-run`, Playwright and a copy of Obsidian. The Playwright path is set at the top of `tests/e2e/app.mjs`, and `OBSIDIAN` points to the app.
+`tests/e2e` runs the real Obsidian app on Linux with a fake Google and iCloud behind it. It needs `xvfb-run`, Playwright and a copy of Obsidian. The Playwright path is set at the top of `tests/e2e/app.mjs`, and `OBSIDIAN` points to the app.
 
 ```sh
 OBSIDIAN=/path/to/obsidian node tests/e2e/behavior.mjs         # Mac size
@@ -224,28 +277,34 @@ OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs             # editing, Mac si
 OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs phone       # editing, iPhone size
 ```
 
+The others are `hold`, `offline`, `extras` (reminders, tasks and booking pages), `icloud` and `outside` (the menu bar and the agenda note).
+
 Phone mode only imitates an iPhone. Touch behavior still has to be checked on a real one.
 
 | File | What it does |
 |---|---|
-| `src/main.ts` | Starts the plugin, its commands and its settings |
-| `src/auth.ts`, `src/crypto.ts` | Google sign-in and the iPhone code |
-| `src/google.ts` | Google Calendar requests and the write guard |
-| `src/store.ts` | Saves events on the device and refreshes them |
-| `src/edit.ts`, `src/repeat.ts` | Saving, moving, deleting, undo, clashes and repeat rules |
-| `src/form.ts`, `src/checklist.ts` | The event form and the checklist editor |
-| `src/dialogs.ts` | Questions about repeats, guests and clashes |
-| `src/livecheck.ts` | The checks that run on two real calendars |
-| `src/model.ts` | Dates, descriptions, links and meeting detection |
-| `src/view.ts` | Calendar screens |
-| `src/slide.ts`, `src/swipe.ts` | Sliding the days, page turns and touch gestures |
-| `src/panel.ts` | The event panel |
-| `src/notes.ts`, `src/link.ts` | Event notes and the links between notes and events |
-| `src/search.ts`, `src/searchpane.ts` | Search |
+| `src/main.ts` | Starts the plugin, its commands and its timers |
+| `src/settings.ts`, `src/device.ts` | Settings, and the choices that stay on one device |
+| `src/google/auth.ts`, `src/google/crypto.ts` | Google sign-in and the iPhone code |
+| `src/google/google.ts` | Google Calendar requests and the write guard |
+| `src/google/edit.ts` | Saving, moving, deleting, undo and clashes, for Google and iCloud |
+| `src/icloud/` | iCloud's calendar server and event files, and the switch between the two services |
+| `src/google/livecheck.ts`, `src/icloud/livecheck.ts` | The checks that run on real test calendars |
+| `src/data/store.ts` | Saves events on the device and refreshes them |
+| `src/data/changes.ts` | Changes that wait for a connection |
+| `src/data/repeat.ts` | Repeat rules |
+| `src/data/model.ts` | Dates, descriptions, links and meeting detection |
+| `src/data/search.ts`, `src/data/tasks.ts`, `src/data/booking.ts` | Search, task groups and booking links |
+| `src/notes.ts`, `src/data/link.ts` | Event notes and the links between notes and events |
+| `src/reminders.ts`, `src/agenda.ts`, `src/menubar.ts` | Reminders, the agenda note and the menu bar item |
+| `src/ui/view.ts` | Calendar screens |
+| `src/ui/form.ts`, `src/ui/checklist.ts` | The event form and the checklist editor |
+| `src/ui/panel.ts`, `src/ui/dialogs.ts`, `src/ui/sheets.ts` | The event panel, questions, and the iPhone's sheets |
+| `src/ui/slide.ts`, `src/ui/swipe.ts`, `src/ui/hold.ts` | Sliding the days, touch gestures and the hold menu |
 | `src/local.ts` | Reads the values from `local.json` at build time |
 
 ## Credits
 
-The calendar grid is [FullCalendar](https://fullcalendar.io). Parts of the sign-in and Google request code are adapted from [Google Calendar Tasks Sync](https://github.com/PubCyBerry/obsidian-google-cal-sync). Both use the MIT License. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The calendar grid is [FullCalendar](https://fullcalendar.io). Parts of the sign-in and Google request code are adapted from [Google Calendar Tasks Sync](https://github.com/PubCyBerry/obsidian-google-cal-sync). Both use the MIT License. iCloud's event files are read with [ical.js](https://github.com/kewisch/ical.js), under the Mozilla Public License 2.0. Full notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-This project isn't affiliated with Google, Notion or Obsidian.
+This project isn't affiliated with Google, Apple, Notion or Obsidian. Its own code is under the [MIT License](LICENSE).
