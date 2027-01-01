@@ -7,7 +7,7 @@ import timeGridPlugin from '@fullcalendar/timegrid';
 import { ItemView, Modal, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { button as plainButton, dragRow } from './checklist';
 import { askIn, choose, reason } from './dialogs';
-import { Cancelled, type Change, type Done, type When } from './edit';
+import { Cancelled, type Change, copiedFields, type Done, type When } from './edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
 import { GoogleError, newEventId } from './google';
 import { describe } from './store';
@@ -17,6 +17,7 @@ import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, from
 import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { SearchPane } from './searchpane';
 import { Slider } from './slide';
+import { type Action, bubble, onHold, skipNextClick } from './hold';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
 
 export const VIEW_TYPE = 'daycal';
@@ -80,21 +81,22 @@ const sliding: typeof timeGridPlugin = {
 	} as typeof timeGridPlugin.views,
 };
 
+/** The event behind each element on the grid. */
+const events = new WeakMap<HTMLElement, CalEvent>();
+/** Somewhere to put an event. In a month, a pasted event keeps its time of day. */
+interface Place {
+	start: Date;
+	allDay: boolean;
+	keepTime?: boolean;
+}
+const hourFrom = (start: Date): When => ({ start: start.toISOString(), end: new Date(+start + 3_600_000).toISOString(), allDay: false });
+const nineOn = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9);
+
 const isPast = (e: CalEvent) => toDate(e.end) < new Date();
 
 interface Full {
 	event: GoogleEvent;
 	series: GoogleEvent | null;
-}
-
-/** Lifting the finger after a long-press also counts as a click, which would land beside the new sheet and close it. */
-function skipNextClick(): void {
-	const skip = (e: Event) => {
-		e.preventDefault();
-		e.stopPropagation();
-	};
-	activeWindow.addEventListener('click', skip, { capture: true, once: true });
-	window.setTimeout(() => activeWindow.removeEventListener('click', skip, { capture: true }), 400);
 }
 
 const zoneNow = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -117,6 +119,10 @@ export class CalendarView extends ItemView {
 	private soon = 0;
 	/** Takes back the last change that can be taken back. */
 	private undo: (() => void) | null = null;
+	/** What was last cut or copied. A cut event stays where it is until it's pasted. */
+	private clip: { event: CalEvent; cut: boolean; full: Promise<GoogleEvent | null> } | null = null;
+	private closeMenu: (() => void) | null = null;
+	private mouse: [number, number] = [0, 0];
 	/** True while an opened event came from the search results, so there is a list to go back to. */
 	private fromSearch = false;
 	private els!: Record<'title' | 'status' | 'strip' | 'mini' | 'calendars' | 'pane' | 'grid' | 'side' | 'views', HTMLElement>;
@@ -145,6 +151,21 @@ export class CalendarView extends ItemView {
 		key('e', () => this.onSelected((e) => void this.edit(e)));
 		for (const name of ['Delete', 'Backspace']) key(name, () => this.onSelected((e) => void this.remove(e)));
 		key('z', () => this.undo?.(), ['Mod']);
+		const edit = (name: string, run: () => void) =>
+			this.scope?.register(['Mod'], name, (e) => {
+				// Selected text, and boxes being typed in, keep the usual keys.
+				if ((e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable=true]') || activeWindow.getSelection()?.toString()) return;
+				run();
+				return false;
+			});
+		edit('c', () => this.selected && !this.form && this.copy(this.selected, false));
+		edit('x', () => this.onSelected((e) => this.copy(e, true)));
+		edit('d', () => this.selected && !this.form && void this.duplicate(this.selected));
+		edit('v', () => {
+			const spot = this.spotAt(...this.mouse);
+			if (spot) void this.paste(spot);
+			else if (this.clip) new Notice('Point at a day or time, then paste.');
+		});
 		// The keyboard decides which other keys make a question mark.
 		key('?', () => new ShortcutsModal(this.app).open(), null);
 		this.scope.register([], 'Escape', () => this.closeSide());
@@ -275,6 +296,17 @@ export class CalendarView extends ItemView {
 		this.onDates();
 		const turn = (d: 1 | -1) => this.turn(d);
 		onSidewaysScroll(pane, grid, turn, () => slider.on);
+		onHold(grid, (event) => this.eventMenu(event), () => this.closeMenu?.());
+		grid.addEventListener('pointermove', (e) => (this.mouse = [e.clientX, e.clientY]));
+		grid.addEventListener('contextmenu', (e) => {
+			e.preventDefault();
+			// On a touch screen this comes from a long-press, which has its own way in.
+			if ((e as PointerEvent).pointerType === 'touch') return;
+			const event = (e.target as HTMLElement).closest<HTMLElement>('.fc-event');
+			if (event) return this.eventMenu(event);
+			const spot = this.spotAt(e.clientX, e.clientY);
+			if (spot) this.emptyMenu(new DOMRect(e.clientX, e.clientY), spot, () => void this.create(spot.allDay ? { start: dayKey(spot.start), end: dayKey(addDays(spot.start, 1)), allDay: true } : hourFrom(spot.keepTime ? nineOn(spot.start) : spot.start)));
+		});
 		if (this.phone) {
 			// Obsidian leaves swipes alone inside elements marked this way, so its sidebars stay shut.
 			pane.dataset.ignoreSwipe = strip.dataset.ignoreSwipe = 'true';
@@ -375,6 +407,7 @@ export class CalendarView extends ItemView {
 			events: (range, done) => done(this.plugin.store.events(range.start, range.end).map((e) => this.toInput(e))),
 			eventContent: (a) => ({ domNodes: eventText(a) }),
 			eventDidMount: ({ el, event }) => {
+				events.set(el, event.extendedProps.source as CalEvent);
 				const e = event.extendedProps.source as CalEvent | undefined;
 				// The outline of an event being created.
 				if (!e) return el.style.setProperty('--daycal-color', 'var(--interactive-accent)');
@@ -399,10 +432,13 @@ export class CalendarView extends ItemView {
 			select: ({ start, end, allDay }) => {
 				// A long-press without a drag marks one step. An hour is a better start.
 				const until = this.phone && +end - +start === 900_000 ? new Date(+start + 3_600_000) : end;
+				const make = () => void this.create(allDay ? { start: dayKey(start), end: dayKey(end), allDay } : { start: start.toISOString(), end: until.toISOString(), allDay });
 				if (this.phone) skipNextClick();
-				void this.create(allDay ? { start: dayKey(start), end: dayKey(end), allDay } : { start: start.toISOString(), end: until.toISOString(), allDay });
+				const mark = this.phone && this.clip && this.els.grid.querySelector('.fc-highlight')?.getBoundingClientRect();
+				if (mark) this.emptyMenu(mark, { start, allDay }, make);
+				else make();
 			},
-			eventDrop: ({ event, oldEvent }) => this.dragged(event.extendedProps.source as CalEvent, event.start as Date, event.allDay, event.allDay !== oldEvent.allDay),
+			eventDrop: ({ event }) => this.dragged(event.extendedProps.source as CalEvent, event.start as Date, event.allDay),
 			eventResize: ({ event }) => this.resized(event.extendedProps.source as CalEvent, event.start as Date, event.end as Date),
 		};
 	}
@@ -424,6 +460,7 @@ export class CalendarView extends ItemView {
 			tint: e.color ?? this.entry(e)?.color ?? '#616161',
 			classNames: [
 				...(past ? ['is-past'] : []),
+				...(this.clip?.cut && this.clip.event.id === e.id && this.clip.event.calendarId === e.calendarId ? ['is-cut'] : []),
 				...(e.reply === 'declined' ? ['is-declined'] : e.reply === 'tentative' || e.reply === 'needsAction' ? ['is-unsure'] : []),
 				...(this.selected && this.selected.id === e.id && this.selected.calendarId === e.calendarId ? ['is-selected'] : []),
 			],
@@ -474,9 +511,11 @@ export class CalendarView extends ItemView {
 			events.filter(isPast).length,
 			store.calendars.map((c) => [c.id, c.color]),
 			this.selected && [this.selected.calendarId, this.selected.id],
+			this.clip?.cut && [this.clip.event.calendarId, this.clip.event.id],
 			store.offline,
 		]);
-		if (signature !== this.shown) {
+		// Drawing again would take the event away from under its menu, so that waits until the menu closes.
+		if (signature !== this.shown && !this.closeMenu) {
 			this.shown = signature;
 			calendar.refetchEvents();
 			this.slider?.redrawn();
@@ -711,15 +750,19 @@ export class CalendarView extends ItemView {
 		else this.closeSide();
 	}
 
-	private dragged(e: CalEvent, start: Date, allDay: boolean, switched: boolean): void {
+	/** The event's times if it began somewhere else, with the same length. */
+	private placed(e: CalEvent, start: Date, allDay: boolean): When {
+		const switched = allDay !== e.allDay;
 		const length = +toDate(e.end) - +toDate(e.start);
 		// Rounded, because a day with a clock change isn't 24 hours.
 		const days = switched ? 1 : Math.round(length / 86_400_000);
-		void this.change(e, {
-			when: allDay
-				? { start: dayKey(start), end: dayKey(addDays(start, days)), allDay }
-				: { start: start.toISOString(), end: new Date(+start + (switched ? 1_800_000 : length)).toISOString(), allDay },
-		});
+		return allDay
+			? { start: dayKey(start), end: dayKey(addDays(start, days)), allDay }
+			: { start: start.toISOString(), end: new Date(+start + (switched ? 1_800_000 : length)).toISOString(), allDay };
+	}
+
+	private dragged(e: CalEvent, start: Date, allDay: boolean): void {
+		void this.change(e, { when: this.placed(e, start, allDay) });
 	}
 
 	private resized(e: CalEvent, start: Date, end: Date): void {
@@ -731,6 +774,106 @@ export class CalendarView extends ItemView {
 		// For a repeating event, choosing which dates is the check.
 		if (!e.seriesId && !(await choose(this.app, 'Delete this event?', `${e.title}, ${formatWhen(e)}`, [{ label: 'Delete', value: true, style: 'mod-warning' }]))) return;
 		if ((await this.act(() => this.plugin.editor.remove(this.latest(e), askIn(this.app)))) && this.isOpen(e)) this.forget();
+	}
+
+	// ---- Cut, copy and paste ----
+
+	private menu(at: DOMRect, label: string, actions: Action[], closed = () => {}): void {
+		this.closeMenu?.();
+		this.closeMenu = bubble(this.contentEl, at, label, actions, () => {
+			this.closeMenu = null;
+			closed();
+			this.update();
+		});
+	}
+
+	/** The menu above an event that is held, or clicked with the right mouse button. */
+	private eventMenu(el: HTMLElement): void {
+		const shown = events.get(el);
+		if (!shown) return;
+		const e = this.latest(shown);
+		const locked = !!this.store.locked(e);
+		el.dataset.held = '';
+		this.menu(
+			el.getBoundingClientRect(),
+			e.title,
+			[
+				...(locked ? [] : [{ name: 'Cut', icon: 'scissors', run: () => this.copy(e, true) }]),
+				{ name: 'Copy', icon: 'copy', run: () => this.copy(e, false) },
+				...(this.store.open.length ? [{ name: 'Duplicate', icon: 'copy-plus', run: () => void this.duplicate(e) }] : []),
+				...(locked ? [] : [{ name: 'Delete', icon: 'trash-2', danger: true, run: () => void this.remove(e) }]),
+			],
+			() => delete el.dataset.held,
+		);
+	}
+
+	private emptyMenu(at: DOMRect, spot: Place, make: () => void): void {
+		const { clip } = this;
+		let chosen = false;
+		const pick = (run: () => void) => () => {
+			chosen = true;
+			run();
+		};
+		this.menu(
+			at,
+			'Empty time',
+			[
+				...(clip ? [{ name: 'Paste', icon: 'clipboard-paste', run: pick(() => void this.paste(spot)) }] : []),
+				{ name: 'New event', icon: 'plus', run: pick(make) },
+			],
+			// The button runs just after the menu closes.
+			() => window.setTimeout(() => !chosen && !this.form && this.calendar?.unselect()),
+		);
+	}
+
+	private copy(e: CalEvent, cut: boolean): void {
+		// Everything Google knows about it, such as its reminders. The saved copy will do without internet.
+		const full = this.plugin.google.get(e.calendarId, e.id).catch(() => null);
+		this.clip = { event: e, cut, full };
+		new Notice(`${cut ? 'Cut' : 'Copied'}. ${this.phone ? 'Hold an empty time' : 'Right-click a day or time'} to paste.`);
+		this.update();
+	}
+
+	private async paste({ start, allDay, keepTime }: Place): Promise<void> {
+		const { clip } = this;
+		if (!clip) return;
+		this.calendar?.unselect();
+		const e = clip.cut ? this.latest(clip.event) : clip.event;
+		const old = toDate(e.start);
+		const when = keepTime ? this.placed(e, new Date(start.getFullYear(), start.getMonth(), start.getDate(), old.getHours(), old.getMinutes()), e.allDay) : this.placed(e, start, allDay);
+		if (!clip.cut) return this.addCopy(e, clip.full, when, 'Pasted');
+		this.clip = null;
+		await this.change(e, { when });
+	}
+
+	private duplicate(e: CalEvent): Promise<void> {
+		return this.addCopy(e, this.plugin.google.get(e.calendarId, e.id).catch(() => null), { start: e.start, end: e.end, allDay: e.allDay }, 'Duplicated');
+	}
+
+	/** A new event like another one. Guests and the Meet link stay with the first, so nobody is invited by surprise. */
+	private async addCopy(e: CalEvent, loading: Promise<GoogleEvent | null>, when: When, done: string): Promise<void> {
+		const { open } = this.store;
+		const into = (open.find((c) => c.id === e.calendarId) ?? open.find((c) => c.id === this.app.loadLocalStorage(SAVED_CALENDAR)) ?? open[0])?.id;
+		if (!into) return void new Notice('There is no calendar here that this plugin can change yet.');
+		const id = newEventId();
+		await this.act(async () => {
+			const saved = await this.plugin.editor.create(into, id, { fields: copiedFields(e, await loading), when }, askIn(this.app));
+			const text = `${done}${e.guests?.length ? ' without its guests' : ''}${into === e.calendarId ? '' : ` in ${this.store.calendars.find((c) => c.id === into)?.name}`}.`;
+			return { ...saved, text, undo: () => this.plugin.editor.uncreate(saved.event as CalEvent) };
+		});
+	}
+
+	/** The day or time at a point on screen. */
+	private spotAt(x: number, y: number): Place | null {
+		const under = activeDocument.elementsFromPoint(x, y).filter((el) => this.els.grid.contains(el));
+		const find = (css: string) => under.map((el) => el.closest<HTMLElement>(css)).find(Boolean);
+		const date = (find('.fc-timegrid-col[data-date]') ?? find('.fc-daygrid-day[data-date]'))?.dataset.date;
+		if (!date) return null;
+		const lane = find('.fc-timegrid-slot-lane[data-time]');
+		if (!lane) return { start: toDate(date), allDay: this.calendar?.view.type !== 'dayGridMonth', keepTime: this.calendar?.view.type === 'dayGridMonth' };
+		const start = new Date(`${date}T${lane.dataset.time}`);
+		const box = lane.getBoundingClientRect();
+		return { start: new Date(+start + (y > box.top + box.height / 2 ? 900_000 : 0)), allDay: false };
 	}
 
 	// ---- The form ----
@@ -1185,7 +1328,10 @@ const SHORTCUTS: Array<[string, string]> = [
 	['C', 'Create an event'],
 	['E', 'Edit the open event'],
 	['Delete', 'Delete the open event'],
-	['⌘Z', 'Undo the last move'],
+	['⌘X, ⌘C', 'Cut or copy the open event'],
+	['⌘V', 'Paste at the mouse pointer'],
+	['⌘D', 'Duplicate the open event'],
+	['⌘Z', 'Undo the last move or paste'],
 	['/', 'Search'],
 	['⌘Enter', 'Save the form'],
 	['Esc', 'Close the panel'],

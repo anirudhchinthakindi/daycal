@@ -124,6 +124,16 @@ export class Editor {
 		}, same);
 	}
 
+	/** Takes back an event that was just made, unless someone has changed it since. */
+	async uncreate(made: CalEvent): Promise<void> {
+		await this.run((e) => (isSame(e, made) ? null : e), [], async () => {
+			const now = await this.google.get(made.calendarId, made.id);
+			if (now.status !== 'cancelled' && !sameAsShown(made, this.local(made.calendarId, now))) throw new Error('The event was changed since, so it was left as it is.');
+			await this.google.remove(made.calendarId, made.id, now.etag, 'none');
+			return { done: { text: '' }, keep: [(e) => (isSame(e, made) ? null : e), []] };
+		});
+	}
+
 	// ---- Change ----
 
 	async change(shown: CalEvent, change: Change, ask: Ask): Promise<Done> {
@@ -515,6 +525,12 @@ export class Editor {
 		}
 	}
 }
+
+/** What a copy of an event keeps. */
+export const copiedFields = (e: CalEvent, full: GoogleEvent | null): Body =>
+	full
+		? Object.fromEntries((['summary', 'description', 'location', ...OWN] as const).flatMap((k) => (full[k] === undefined ? [] : [[k, full[k]]])))
+		: { summary: e.title, description: e.description, location: e.location };
 
 /** Settings that belong to the person, not to the event's guests. */
 const OWN = ['reminders', 'colorId', 'transparency', 'visibility'] as const;
