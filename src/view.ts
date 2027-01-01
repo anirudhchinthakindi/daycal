@@ -12,21 +12,21 @@ import { EventForm, type FormInput, nextHour, whenOf } from './form';
 import { GoogleError, newEventId } from './google';
 import { describe } from './store';
 import { type EventLink, sameEvent } from './link';
-import type VaultCalendar from './main';
+import type DayCal from './main';
 import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, toDate } from './model';
 import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { SearchPane } from './searchpane';
 import { Slider } from './slide';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
 
-export const VIEW_TYPE = 'vault-calendar';
+export const VIEW_TYPE = 'daycal';
 /** Obsidian's own daily note button already uses the plain calendar. */
 export const ICON = 'calendar-clock';
-const SAVED_VIEW = 'vault-calendar:view';
+const SAVED_VIEW = 'daycal:view';
 /** The calendar the last new event went into. */
-const SAVED_CALENDAR = 'vault-calendar:last';
+const SAVED_CALENDAR = 'daycal:last';
 const UNDO_MS = 8000;
-const SAVED_SLOT = 'vault-calendar:slot';
+const SAVED_SLOT = 'daycal:slot';
 /** Height of half an hour on the phone, in pixels. */
 const SLOT = { usual: 30, least: 11, most: 100 };
 const PHONE_WIDTH = 600;
@@ -123,7 +123,7 @@ export class CalendarView extends ItemView {
 
 	constructor(
 		leaf: WorkspaceLeaf,
-		private plugin: VaultCalendar,
+		private plugin: DayCal,
 	) {
 		super(leaf);
 		this.scope = new Scope(this.app.scope);
@@ -160,7 +160,7 @@ export class CalendarView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		const { store } = this.plugin;
-		this.contentEl.addClass('vault-calendar');
+		this.contentEl.addClass('daycal');
 		const watcher = (this.watcher = new ResizeObserver(() => {
 			if (!this.contentEl.clientWidth) return;
 			if (this.isNarrow() !== this.phone) this.build();
@@ -227,12 +227,12 @@ export class CalendarView extends ItemView {
 		el.empty();
 		el.toggleClass('is-narrow', this.phone);
 
-		const make = (parent: HTMLElement, cls: string) => parent.createDiv({ cls: `vault-calendar-${cls}` });
+		const make = (parent: HTMLElement, cls: string) => parent.createDiv({ cls: `daycal-${cls}` });
 		const left = this.phone ? createDiv() : make(el, 'left');
 		const mini = make(left, 'mini');
 		left.createEl('h3', { text: 'Calendars' });
 		const calendars = make(left, 'calendars');
-		plainButton(left, { text: 'Keyboard shortcuts', cls: 'vault-calendar-plus' }).addEventListener('click', () => new ShortcutsModal(this.app).open());
+		plainButton(left, { text: 'Keyboard shortcuts', cls: 'daycal-plus' }).addEventListener('click', () => new ShortcutsModal(this.app).open());
 		const main = make(el, 'main');
 		const bar = make(main, 'bar');
 		const title = bar.createEl('h2', { attr: { 'aria-live': 'polite' } });
@@ -245,7 +245,7 @@ export class CalendarView extends ItemView {
 			button('Previous', 'chevron-left', () => this.turn(-1));
 			button('Next', 'chevron-right', () => this.turn(1));
 		}
-		bar.createEl('button', { text: 'Today', cls: 'vault-calendar-plain' }).addEventListener('click', () => this.goTo(new Date()));
+		bar.createEl('button', { text: 'Today', cls: 'daycal-plain' }).addEventListener('click', () => this.goTo(new Date()));
 		const wide = this.phone ? null : make(bar, 'views');
 		button('Search events', 'search', () => void this.openSearch());
 		if (this.phone) button('Choose calendars', 'list-checks', () => new CalendarsSheet(this).open());
@@ -255,7 +255,7 @@ export class CalendarView extends ItemView {
 		const pane = make(main, 'pane');
 		const grid = make(pane, 'grid');
 		const views = wide ?? make(main, 'views');
-		const side = el.createEl('aside', { cls: 'vault-calendar-side' });
+		const side = el.createEl('aside', { cls: 'daycal-side' });
 		this.els = { title, status, strip, mini, calendars, pane, grid, side, views };
 
 		views.setAttrs({ role: 'group', 'aria-label': 'View' });
@@ -294,7 +294,7 @@ export class CalendarView extends ItemView {
 		const saved = Number(this.app.loadLocalStorage(SAVED_SLOT));
 		let slot = saved >= SLOT.least && saved <= SLOT.most ? saved : SLOT.usual;
 		const apply = () => {
-			grid.style.setProperty('--vault-calendar-slot', `${slot}px`);
+			grid.style.setProperty('--daycal-slot', `${slot}px`);
 			// FullCalendar measures its rows again only when an option changes. Without this, events stay at the
 			// old height and sit beside the wrong hours. The tiny fraction is there to make the value differ.
 			this.calendar?.setOption('eventMinHeight', 20 + slot / 10_000);
@@ -377,8 +377,8 @@ export class CalendarView extends ItemView {
 			eventDidMount: ({ el, event }) => {
 				const e = event.extendedProps.source as CalEvent | undefined;
 				// The outline of an event being created.
-				if (!e) return el.style.setProperty('--vault-calendar-color', 'var(--interactive-accent)');
-				el.style.setProperty('--vault-calendar-color', event.extendedProps.tint as string);
+				if (!e) return el.style.setProperty('--daycal-color', 'var(--interactive-accent)');
+				el.style.setProperty('--daycal-color', event.extendedProps.tint as string);
 				const reply = e.reply === 'declined' ? ', not going' : e.reply === 'tentative' ? ', maybe' : e.reply === 'needsAction' ? ', no reply yet' : '';
 				el.setAttribute('aria-label', `${e.title}, ${formatWhen(e)}, ${this.entry(e)?.name ?? ''}${reply}`);
 			},
@@ -583,7 +583,7 @@ export class CalendarView extends ItemView {
 		const on = view && (range ? day >= view.currentStart && day < view.currentEnd : dayKey(day) === dayKey(this.calendar?.getDate() as Date));
 		const today = dayKey(day) === dayKey(new Date());
 		const b = parent.createEl('button', {
-			cls: `vault-calendar-day${on ? ' is-on' : ''}${today ? ' is-today' : ''}`,
+			cls: `daycal-day${on ? ' is-on' : ''}${today ? ' is-today' : ''}`,
 			attr: { 'aria-label': format(day, { weekday: 'long', month: 'long', day: 'numeric' }) + (today ? ', today' : '') },
 		});
 		b.createSpan({ text });
@@ -612,7 +612,7 @@ export class CalendarView extends ItemView {
 		el.empty();
 		if (this.phone) return;
 		const month = this.miniMonth;
-		const head = el.createDiv({ cls: 'vault-calendar-mini-head' });
+		const head = el.createDiv({ cls: 'daycal-mini-head' });
 		head.createSpan({ text: format(month, { month: 'long', year: 'numeric' }) });
 		for (const [label, icon, step] of [['Previous month', 'chevron-left', -1], ['Next month', 'chevron-right', 1]] as const) {
 			const b = head.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
@@ -622,7 +622,7 @@ export class CalendarView extends ItemView {
 				this.renderMini();
 			});
 		}
-		const days = el.createDiv({ cls: 'vault-calendar-mini-days' });
+		const days = el.createDiv({ cls: 'daycal-mini-days' });
 		const first = this.weekOf(new Date(month.getFullYear(), month.getMonth(), 1));
 		for (let i = 0; i < 7; i++) days.createEl('small', { text: format(addDays(first, i), { weekday: 'narrow' }) });
 		for (let i = 0; i < 42; i++) {
@@ -677,7 +677,7 @@ export class CalendarView extends ItemView {
 				if (done && e && !this.store.all().some((x) => x.id === e.id && x.calendarId === e.calendarId)) this.forget();
 			});
 		});
-		words.createEl('button', { text: 'Undo', cls: 'vault-calendar-undo' }).addEventListener('click', back);
+		words.createEl('button', { text: 'Undo', cls: 'daycal-undo' }).addEventListener('click', back);
 		new Notice(words, UNDO_MS);
 	}
 
@@ -896,8 +896,8 @@ export class CalendarView extends ItemView {
 		this.search?.el.detach();
 		side.empty();
 		side.addClass('is-open');
-		const bar = side.createDiv({ cls: 'vault-calendar-side-bar' });
-		if (back) bar.createEl('button', { text: 'Back to results', cls: 'vault-calendar-plain' }).addEventListener('click', back);
+		const bar = side.createDiv({ cls: 'daycal-side-bar' });
+		if (back) bar.createEl('button', { text: 'Back to results', cls: 'daycal-plain' }).addEventListener('click', back);
 		const x = bar.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Close' } });
 		setIcon(x, 'x');
 		x.addEventListener('click', () => this.closeSide());
@@ -1018,7 +1018,7 @@ export class CalendarView extends ItemView {
 			addNote: (at) => this.plugin.notes.menu(e, at, notes),
 		});
 		if (!store.hidden.has(e.calendarId)) return;
-		const row = el.createDiv({ cls: 'vault-calendar-hidden-note' });
+		const row = el.createDiv({ cls: 'daycal-hidden-note' });
 		row.createSpan({ text: 'This calendar is hidden, so the event isn\'t on the grid.' });
 		row.createEl('button', { text: 'Show calendar' }).addEventListener('click', () => {
 			this.setShown(e.calendarId, true);
@@ -1045,7 +1045,7 @@ export class CalendarView extends ItemView {
 	}
 
 	private openResult(e: CalEvent): void {
-		const list = this.search?.el.querySelector('.vault-calendar-results');
+		const list = this.search?.el.querySelector('.daycal-results');
 		this.resultsAt = list?.scrollTop ?? 0;
 		this.fromSearch = true;
 		if (this.phone) this.els.side.removeClass('is-open');
@@ -1061,7 +1061,7 @@ export class CalendarView extends ItemView {
 		this.fromSearch = false;
 		this.selected = null;
 		this.attachSearch();
-		const list = this.search?.el.querySelector('.vault-calendar-results');
+		const list = this.search?.el.querySelector('.daycal-results');
 		if (list) list.scrollTop = this.resultsAt;
 		this.update();
 	}
@@ -1093,7 +1093,7 @@ class EventSheet extends Modal {
 		private closed: () => void,
 	) {
 		super(view.app);
-		this.modalEl.addClass('vault-calendar-sheet');
+		this.modalEl.addClass('daycal-sheet');
 		// The keyboard takes half the screen, so the box being typed in moves clear of it.
 		this.contentEl.addEventListener('focusin', (e) => {
 			const box = e.target as HTMLElement;
@@ -1109,7 +1109,7 @@ class EventSheet extends Modal {
 	show(e: CalEvent, back: (() => void) | null): void {
 		const scroll = this.contentEl.scrollTop;
 		this.clear(e.title);
-		if (back) this.contentEl.createEl('button', { text: 'Back to results', cls: 'vault-calendar-plain' }).addEventListener('click', back);
+		if (back) this.contentEl.createEl('button', { text: 'Back to results', cls: 'daycal-plain' }).addEventListener('click', back);
 		this.view.titleOf(this.contentEl, e);
 		this.view.fillEvent(this.contentEl, e);
 		this.contentEl.scrollTop = scroll;
@@ -1131,12 +1131,12 @@ class EventSheet extends Modal {
 class CalendarsSheet extends Modal {
 	constructor(private view: CalendarView) {
 		super(view.app);
-		this.modalEl.addClass('vault-calendar-sheet');
+		this.modalEl.addClass('daycal-sheet');
 		this.setTitle('Calendars');
 	}
 
 	onOpen(): void {
-		renderCalendarList(this.contentEl.createDiv({ cls: 'vault-calendar-calendars' }), this.view);
+		renderCalendarList(this.contentEl.createDiv({ cls: 'daycal-calendars' }), this.view);
 	}
 }
 
@@ -1147,7 +1147,7 @@ function renderCalendarList(el: HTMLElement, view: CalendarView): void {
 	el.dataset.shown = signature;
 	el.empty();
 	for (const c of calendars) {
-		const line = el.createDiv({ cls: 'vault-calendar-calendar', attr: { 'data-id': c.id } });
+		const line = el.createDiv({ cls: 'daycal-calendar', attr: { 'data-id': c.id } });
 		const row = line.createEl('label');
 		const box = row.createEl('input', { type: 'checkbox' });
 		box.checked = !hidden.has(c.id);
@@ -1155,7 +1155,7 @@ function renderCalendarList(el: HTMLElement, view: CalendarView): void {
 		for (const part of ['color', 'color-hover', 'border-color', 'border-color-hover']) box.style.setProperty(`--checkbox-${part}`, c.color);
 		box.addEventListener('change', () => view.setShown(c.id, box.checked));
 		row.createSpan({ text: c.name });
-		const grip = plainButton(line, { cls: 'clickable-icon vault-calendar-grip', attr: { 'aria-label': `Move ${c.name}. Drag, or use the up and down arrows.` } });
+		const grip = plainButton(line, { cls: 'clickable-icon daycal-grip', attr: { 'aria-label': `Move ${c.name}. Drag, or use the up and down arrows.` } });
 		setIcon(grip, 'grip-vertical');
 		const shift = (by: 1 | -1) => {
 			const other = by < 0 ? line.previousElementSibling : line.nextElementSibling;
@@ -1195,12 +1195,12 @@ const SHORTCUTS: Array<[string, string]> = [
 class ShortcutsModal extends Modal {
 	onOpen(): void {
 		this.setTitle('Keyboard shortcuts');
-		const list = this.contentEl.createEl('dl', { cls: 'vault-calendar-keys' });
+		const list = this.contentEl.createEl('dl', { cls: 'daycal-keys' });
 		for (const [keys, text] of SHORTCUTS) {
 			list.createEl('dt').createEl('kbd', { text: Platform.isMacOS ? keys : keys.replace('⌘', 'Ctrl+') });
 			list.createEl('dd', { text });
 		}
-		this.contentEl.createEl('p', { cls: 'vault-calendar-muted', text: 'These work when the calendar is in front and you aren\'t typing.' });
+		this.contentEl.createEl('p', { cls: 'daycal-muted', text: 'These work when the calendar is in front and you aren\'t typing.' });
 	}
 }
 
@@ -1208,11 +1208,11 @@ class ShortcutsModal extends Modal {
 
 function eventText(a: EventContentArg): Node[] {
 	const e = a.event.extendedProps.source as CalEvent | undefined;
-	if (!e) return [createSpan({ cls: 'vault-calendar-title', text: 'New event' }), createSpan({ cls: 'vault-calendar-time', text: hours(a) })];
-	const title = createSpan({ cls: 'vault-calendar-title', text: e.title });
-	if (a.view.type === 'agenda') return e.location && !/^https?:/i.test(e.location) ? [title, createSpan({ cls: 'vault-calendar-muted', text: e.location })] : [title];
+	if (!e) return [createSpan({ cls: 'daycal-title', text: 'New event' }), createSpan({ cls: 'daycal-time', text: hours(a) })];
+	const title = createSpan({ cls: 'daycal-title', text: e.title });
+	if (a.view.type === 'agenda') return e.location && !/^https?:/i.test(e.location) ? [title, createSpan({ cls: 'daycal-muted', text: e.location })] : [title];
 	const text = hours(a);
-	return text ? [title, createSpan({ cls: 'vault-calendar-time', text })] : [title];
+	return text ? [title, createSpan({ cls: 'daycal-time', text })] : [title];
 }
 
 /** Such as "1 – 2:30 PM". FullCalendar can write this too, but it prepares a new format for every event it draws. */
@@ -1233,7 +1233,7 @@ function hours({ event, view }: EventContentArg): string {
 function dayHeading(d: Date): Node[] {
 	return [
 		createSpan({ text: format(d, { weekday: 'short' }) }),
-		createSpan({ cls: 'vault-calendar-heading-number', text: String(d.getDate()) }),
+		createSpan({ cls: 'daycal-heading-number', text: String(d.getDate()) }),
 	];
 }
 
@@ -1242,7 +1242,7 @@ function twoZones(text: string, slot: Date, first: Date | undefined, zone: strin
 	const day = first ?? new Date();
 	const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.getHours(), slot.getMinutes());
 	const other = at.toLocaleTimeString([], { hour: 'numeric', ...(offsetHasMinutes(at, zone) ? { minute: '2-digit' } : {}), timeZone: zone });
-	return [createSpan({ cls: 'vault-calendar-zone', text: other }), createSpan({ text })];
+	return [createSpan({ cls: 'daycal-zone', text: other }), createSpan({ text })];
 }
 const offsetHasMinutes = (at: Date, zone: string) =>
 	Number(at.toLocaleTimeString('en-US', { minute: 'numeric', timeZone: zone })) !== at.getMinutes();

@@ -131,7 +131,7 @@ Start with two spare calendars. When two or more are listed, the plugin's settin
 Copy `main.js`, `manifest.json` and `styles.css` into this folder in your vault:
 
 ```
-.obsidian/plugins/vault-calendar/
+.obsidian/plugins/daycal/
 ```
 
 In Obsidian, go to Settings > Community plugins, allow community plugins, and turn on DayCal. Restart Obsidian if it isn't listed.

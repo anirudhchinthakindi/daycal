@@ -10,7 +10,7 @@ const MAX_SHOWN = 100;
 
 /** The search field and its results. Its element is kept while an event is open, so going back shows the same list. */
 export class SearchPane {
-	readonly el = createDiv({ cls: 'vault-calendar-search' });
+	readonly el = createDiv({ cls: 'daycal-search' });
 	private input: HTMLInputElement;
 	private only: HTMLSelectElement;
 	private status: HTMLElement;
@@ -27,16 +27,16 @@ export class SearchPane {
 		private open: (e: CalEvent) => void,
 		close: () => void,
 	) {
-		const bar = this.el.createDiv({ cls: 'vault-calendar-search-bar' });
+		const bar = this.el.createDiv({ cls: 'daycal-search-bar' });
 		this.input = bar.createEl('input', {
 			type: 'search',
 			placeholder: 'Search events',
 			attr: { 'aria-label': 'Search events', enterkeyhint: 'search', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false' },
 		});
-		bar.createEl('button', { text: 'Close', cls: 'vault-calendar-plain' }).addEventListener('click', close);
+		bar.createEl('button', { text: 'Close', cls: 'daycal-plain' }).addEventListener('click', close);
 		this.only = this.el.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Calendar to search' } });
-		this.status = this.el.createEl('p', { cls: 'vault-calendar-muted', attr: { role: 'status' } });
-		this.list = this.el.createDiv({ cls: 'vault-calendar-results' });
+		this.status = this.el.createEl('p', { cls: 'daycal-muted', attr: { role: 'status' } });
+		this.list = this.el.createDiv({ cls: 'daycal-results' });
 		this.input.addEventListener('input', () => this.search());
 		this.input.addEventListener('keydown', (e) => {
 			if (e.key === 'Enter' && !e.isComposing) this.input.blur();
@@ -128,16 +128,16 @@ export class SearchPane {
 			for (const e of events.slice(0, room)) this.addResult(e, query, calendars.get(e.calendarId));
 			room = Math.max(0, room - events.length);
 		}
-		if (total > MAX_SHOWN) this.list.createEl('p', { cls: 'vault-calendar-muted', text: `Showing the first ${MAX_SHOWN}. Type more to narrow it down.` });
+		if (total > MAX_SHOWN) this.list.createEl('p', { cls: 'daycal-muted', text: `Showing the first ${MAX_SHOWN}. Type more to narrow it down.` });
 	}
 
 	private addResult(e: CalEvent, query: string[], calendar: CalendarEntry | undefined): void {
-		const row = this.list.createEl('button', { cls: 'vault-calendar-result' });
-		highlight(row.createDiv({ cls: 'vault-calendar-result-title' }), e.title, query);
-		row.createDiv({ cls: 'vault-calendar-muted', text: `${formatWhen(e)}${e.seriesId ? ' · repeats' : ''}` });
+		const row = this.list.createEl('button', { cls: 'daycal-result' });
+		highlight(row.createDiv({ cls: 'daycal-result-title' }), e.title, query);
+		row.createDiv({ cls: 'daycal-muted', text: `${formatWhen(e)}${e.seriesId ? ' · repeats' : ''}` });
 		const why = snippet(e, query);
-		if (why) highlight(row.createDiv({ cls: 'vault-calendar-muted' }), why, query);
-		const cal = row.createDiv({ cls: 'vault-calendar-in vault-calendar-muted' });
+		if (why) highlight(row.createDiv({ cls: 'daycal-muted' }), why, query);
+		const cal = row.createDiv({ cls: 'daycal-in daycal-muted' });
 		dot(cal, calendar?.color ?? '#616161');
 		cal.createSpan({ text: calendar?.name ?? 'Calendar' });
 		row.addEventListener('click', () => this.open(e));

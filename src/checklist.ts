@@ -51,7 +51,7 @@ const ITEM = /^\s*[-*]\s+\[([ xX])\]\s?/;
 
 /** A description as plain text mixed with checkboxes. Its value is ordinary text with `- [ ] item` lines. */
 export class ChecklistEditor {
-	readonly el = createDiv({ cls: 'vault-calendar-editor' });
+	readonly el = createDiv({ cls: 'daycal-editor' });
 	private rows: Row[] = [];
 	private last: Row | null = null;
 
@@ -83,10 +83,10 @@ export class ChecklistEditor {
 	}
 
 	private add(value: string, done?: boolean, at = this.rows.length): Row {
-		const el = createDiv({ cls: `vault-calendar-row${done === undefined ? '' : ' is-item'}` });
+		const el = createDiv({ cls: `daycal-row${done === undefined ? '' : ' is-item'}` });
 		const row: Row = { el, text: createEl('textarea', { attr: { rows: 1, 'aria-label': done === undefined ? 'Description' : 'Item', ...(done === undefined ? { placeholder: 'Add a description' } : {}) } }) };
 		if (done !== undefined) {
-			const grip = el.createDiv({ cls: 'vault-calendar-grip', attr: { 'aria-hidden': 'true' } });
+			const grip = el.createDiv({ cls: 'daycal-grip', attr: { 'aria-hidden': 'true' } });
 			setIcon(grip, 'grip-vertical');
 			dragRow(grip, row.el, (by) => this.shift(row, by));
 			row.box = el.createEl('input', { type: 'checkbox', attr: { 'aria-label': 'Done' } });

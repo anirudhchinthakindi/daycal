@@ -9,7 +9,7 @@ export const SCOPES = [
 	'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
 ];
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
-export const PROTOCOL = 'vault-calendar';
+export const PROTOCOL = 'daycal';
 
 export interface Client {
 	clientId: string;
@@ -92,7 +92,7 @@ export class Auth {
 	constructor(private app: App) {
 		// Phones may share secrets between vaults, so the vault's name is part of the ID (hex, to fit the allowed characters).
 		const name = Array.from(new TextEncoder().encode(app.vault.getName()), (b) => b.toString(16).padStart(2, '0'));
-		this.secretId = `vault-calendar-${name.join('')}`;
+		this.secretId = `daycal-${name.join('')}`;
 	}
 
 	get login(): Login | null {

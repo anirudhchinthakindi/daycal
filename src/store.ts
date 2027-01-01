@@ -1,10 +1,10 @@
 import type { App } from 'obsidian';
 import { SignInError } from './auth';
 import { type CalendarEntry, type GoogleCalendar, GoogleError, mapLimit } from './google';
-import { WRITABLE_CALENDARS } from './local';
+import { TEST_CALENDARS } from './local';
 import { addDays, type CalEvent, monthsBetween, monthStart, overlaps, toDate } from './model';
 
-const PREFIX = 'vault-calendar:';
+const PREFIX = 'daycal:';
 /** iPhone allows a page about 5 MB in all. Month data beyond this many characters is dropped, oldest use first. */
 const MAX_SAVED = 1_500_000;
 const MARGIN_DAYS = 7;
@@ -176,7 +176,7 @@ export class EventStore {
 	lockedCalendar(id: string): string {
 		const c = this.calendars.find((x) => x.id === id);
 		if (!c?.canEdit) return 'You can only view this calendar.';
-		return WRITABLE_CALENDARS.includes(id) ? '' : 'For now, this plugin can only change your test calendars.';
+		return !TEST_CALENDARS || TEST_CALENDARS.includes(id) ? '' : 'This copy of the plugin can only change your test calendars.';
 	}
 	/** Calendars an event can be made in or moved to. */
 	get open(): CalendarEntry[] {

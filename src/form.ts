@@ -22,7 +22,7 @@ export interface FormInput {
 
 /** The fields for a new or existing event. Keeps what was typed until it is saved or discarded. */
 export class EventForm {
-	readonly el = createEl('form', { cls: 'vault-calendar-form' });
+	readonly el = createEl('form', { cls: 'daycal-form' });
 	private started: string;
 	private startedAt: string;
 	private title: HTMLInputElement;
@@ -61,24 +61,24 @@ export class EventForm {
 			}
 		});
 
-		this.title = el.createEl('input', { type: 'text', cls: 'vault-calendar-form-title', attr: { placeholder: 'Title', 'aria-label': 'Title', enterkeyhint: 'done' } });
+		this.title = el.createEl('input', { type: 'text', cls: 'daycal-form-title', attr: { placeholder: 'Title', 'aria-label': 'Title', enterkeyhint: 'done' } });
 		this.title.value = event?.summary ?? '';
 
-		const times = el.createDiv({ cls: 'vault-calendar-times' });
+		const times = el.createDiv({ cls: 'daycal-times' });
 		const field = (type: string, label: string) => times.createEl('input', { type, attr: { 'aria-label': label } });
 		this.dates = { startDate: field('date', 'Start date'), startTime: field('time', 'Start time'), endDate: field('date', 'End date'), endTime: field('time', 'End time') };
-		const day = el.createEl('label', { cls: 'vault-calendar-check' });
+		const day = el.createEl('label', { cls: 'daycal-check' });
 		this.allDay = day.createEl('input', { type: 'checkbox' });
 		day.createSpan({ text: 'All day' });
 		this.fillTimes(when);
 		this.followStart();
 
-		const pick = el.createDiv({ cls: 'vault-calendar-in' });
-		const color = pick.createSpan({ cls: 'vault-calendar-dot', attr: { 'aria-hidden': 'true' } });
+		const pick = el.createDiv({ cls: 'daycal-in' });
+		const color = pick.createSpan({ cls: 'daycal-dot', attr: { 'aria-hidden': 'true' } });
 		this.calendar = pick.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Calendar' } });
 		for (const c of calendars) this.calendar.createEl('option', { text: c.name, value: c.id });
 		this.calendar.value = input.calendarId;
-		const paint = () => color.style.setProperty('--vault-calendar-color', this.entry?.color ?? '');
+		const paint = () => color.style.setProperty('--daycal-color', this.entry?.color ?? '');
 		this.calendar.addEventListener('change', paint);
 		paint();
 
@@ -94,8 +94,8 @@ export class EventForm {
 		this.addGuests(this.section('Guests'));
 		this.addReminders(this.section('Reminders'));
 
-		this.status = el.createEl('p', { cls: 'vault-calendar-form-status', attr: { role: 'status' } });
-		const bar = el.createDiv({ cls: 'vault-calendar-form-bar' });
+		this.status = el.createEl('p', { cls: 'daycal-form-status', attr: { role: 'status' } });
+		const bar = el.createDiv({ cls: 'daycal-form-bar' });
 		button(bar, { text: 'Cancel' }).addEventListener('click', () => this.actions.cancel());
 		this.save = bar.createEl('button', { text: event ? 'Save' : 'Create', type: 'submit', cls: 'mod-cta' });
 		this.started = this.state();
@@ -116,7 +116,7 @@ export class EventForm {
 			this.title.setSelectionRange(end, end);
 		} else if (field === 'time') this.dates[this.allDay.checked ? 'startDate' : 'startTime'].focus();
 		else if (field === 'location') this.location.focus();
-		else if (field === 'repeat') this.el.querySelector<HTMLElement>('.vault-calendar-repeat-pick')?.focus();
+		else if (field === 'repeat') this.el.querySelector<HTMLElement>('.daycal-repeat-pick')?.focus();
 		else if (field === 'description' && this.editor) this.editor.focus(line);
 		else {
 			const box = this.sections[field];
@@ -216,10 +216,10 @@ export class EventForm {
 		const old = series?.recurrence ?? event?.recurrence;
 		const zone = (series ?? event)?.start?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 		const oldStart = this.dates.startDate.value;
-		const row = el.createDiv({ cls: 'vault-calendar-in' });
-		setIcon(row.createSpan({ cls: 'vault-calendar-muted', attr: { 'aria-hidden': 'true' } }), 'repeat');
-		const pick = row.createEl('select', { cls: 'dropdown vault-calendar-repeat-pick', attr: { 'aria-label': 'Repeat' } });
-		const custom = el.createDiv({ cls: 'vault-calendar-repeat' });
+		const row = el.createDiv({ cls: 'daycal-in' });
+		setIcon(row.createSpan({ cls: 'daycal-muted', attr: { 'aria-hidden': 'true' } }), 'repeat');
+		const pick = row.createEl('select', { cls: 'dropdown daycal-repeat-pick', attr: { 'aria-label': 'Repeat' } });
+		const custom = el.createDiv({ cls: 'daycal-repeat' });
 		const start = () => this.dates.startDate.value || oldStart;
 		const day = () => toDate(start()).getDay();
 		const r = { ...noRepeat(), ...(readRepeat(old, oldStart, zone) ?? {}) };
@@ -249,7 +249,7 @@ export class EventForm {
 		const draw = () => {
 			custom.empty();
 			if (pick.value !== 'custom') return;
-			const line = custom.createDiv({ cls: 'vault-calendar-in' });
+			const line = custom.createDiv({ cls: 'daycal-in' });
 			line.createSpan({ text: 'Every' });
 			const every = line.createEl('input', { type: 'number', value: String(r.every), attr: { min: 1, max: 99, inputmode: 'numeric', 'aria-label': 'Every' } });
 			every.addEventListener('input', () => (r.every = Math.min(99, Math.max(1, Math.round(Number(every.value)) || 1))));
@@ -263,7 +263,7 @@ export class EventForm {
 				draw();
 			});
 			if (r.freq === 'WEEKLY') {
-				const days = custom.createDiv({ cls: 'vault-calendar-weekdays', attr: { role: 'group', 'aria-label': 'Days' } });
+				const days = custom.createDiv({ cls: 'daycal-weekdays', attr: { role: 'group', 'aria-label': 'Days' } });
 				DAY_LETTERS.forEach((name, d) => {
 					const b = button(days, { text: name.slice(0, 1), attr: { 'aria-label': name, 'aria-pressed': String(r.days.includes(d)) } });
 					b.addEventListener('click', () => {
@@ -279,7 +279,7 @@ export class EventForm {
 				on.value = r.nth ? '1' : '0';
 				on.addEventListener('change', () => (r.nth = Number(on.value)));
 			}
-			const stop = custom.createDiv({ cls: 'vault-calendar-in' });
+			const stop = custom.createDiv({ cls: 'daycal-in' });
 			stop.createSpan({ text: 'Ends' });
 			const how = stop.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Ends' } });
 			for (const [value, text] of [['never', 'never'], ['until', 'on a date'], ['count', 'after a number of times']]) how.createEl('option', { value, text });
@@ -314,7 +314,7 @@ export class EventForm {
 	private addDescription(el: HTMLElement, source: string): void {
 		const edit = () => {
 			this.editor = new ChecklistEditor(toPlain(source), () => {});
-			const tools = el.createDiv({ cls: 'vault-calendar-tools' });
+			const tools = el.createDiv({ cls: 'daycal-tools' });
 			for (const [text, list, tip] of [['Text', false, 'Turn checkboxes into text'], ['List', true, 'Turn the selected lines into checkboxes']] as const) {
 				const b = button(tools, { text, attr: { 'aria-label': tip } });
 				// Keeps the cursor and the selected lines where they are.
@@ -332,7 +332,7 @@ export class EventForm {
 		}
 		const view = el.createDiv();
 		renderDescription(view, this.app, parseDescription(source), null);
-		view.createEl('p', { cls: 'vault-calendar-muted', text: 'This text has formatting, such as bold words or named links. Editing it here turns it into plain text.' });
+		view.createEl('p', { cls: 'daycal-muted', text: 'This text has formatting, such as bold words or named links. Editing it here turns it into plain text.' });
 		button(view, { text: 'Edit as plain text' }).addEventListener('click', () => {
 			view.remove();
 			edit();
@@ -340,7 +340,7 @@ export class EventForm {
 	}
 
 	private plus(el: HTMLElement, text: string, run: () => void): HTMLButtonElement {
-		const b = button(el, { text: `+ ${text}`, cls: 'vault-calendar-plus' });
+		const b = button(el, { text: `+ ${text}`, cls: 'daycal-plus' });
 		b.addEventListener('click', run);
 		return b;
 	}
@@ -353,8 +353,8 @@ export class EventForm {
 
 	/** A small row of boxes that adds one thing. Enter adds it instead of saving the whole event. */
 	private ask(el: HTMLElement, fields: Array<{ label: string; type: string }>, add: (values: string[]) => void): void {
-		if (el.querySelector('.vault-calendar-ask')) return;
-		const box = el.createDiv({ cls: 'vault-calendar-ask' });
+		if (el.querySelector('.daycal-ask')) return;
+		const box = el.createDiv({ cls: 'daycal-ask' });
 		const inputs = fields.map((f) => box.createEl('input', { type: f.type, attr: { placeholder: f.label, 'aria-label': f.label, autocapitalize: 'none', autocorrect: 'off', enterkeyhint: 'done' } }));
 		const go = () => {
 			try {
@@ -373,7 +373,7 @@ export class EventForm {
 			e.stopPropagation();
 			go();
 		});
-		box.addEventListener('vault-calendar-add', go);
+		box.addEventListener('daycal-add', go);
 		inputs[0]?.focus();
 	}
 
@@ -382,7 +382,7 @@ export class EventForm {
 		const draw = () => {
 			list.empty();
 			this.links.forEach((l, i) => {
-				const row = list.createDiv({ cls: 'vault-calendar-entry' });
+				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: l.name ? `${l.name}: ${l.url}` : l.url });
 				this.remover(row, 'Remove link', () => {
 					this.links.splice(i, 1);
@@ -404,7 +404,7 @@ export class EventForm {
 		const data = event?.conferenceData;
 		const given = findMeeting(data?.entryPoints?.find((p) => p.entryPointType === 'video')?.uri ?? event?.hangoutLink, data?.conferenceSolution?.name);
 		const list = el.createDiv();
-		const row = el.createDiv({ cls: 'vault-calendar-in' });
+		const row = el.createDiv({ cls: 'daycal-in' });
 		const google = this.plus(row, 'Google Meet', () => set('add'));
 		this.plus(row, 'Paste link', () =>
 			this.ask(el, [{ label: 'Zoom, Teams or Meet link', type: 'url' }], ([text = '']) => {
@@ -424,7 +424,7 @@ export class EventForm {
 			google.toggle(!this.meet && !has && !!this.entry?.meet);
 			list.empty();
 			const line = (text: string) => {
-				const l = list.createDiv({ cls: 'vault-calendar-entry' });
+				const l = list.createDiv({ cls: 'daycal-entry' });
 				l.createSpan({ text });
 				return l;
 			};
@@ -438,7 +438,7 @@ export class EventForm {
 					draw();
 				});
 			const written = !has && !typed && findMeeting(undefined, undefined, undefined, event?.description);
-			if (written) list.createEl('p', { cls: 'vault-calendar-muted', text: `The ${written.name} link is in the description. Edit it there.` });
+			if (written) list.createEl('p', { cls: 'daycal-muted', text: `The ${written.name} link is in the description. Edit it there.` });
 		};
 		this.calendar.addEventListener('change', draw);
 		this.location.addEventListener('input', draw);
@@ -452,12 +452,12 @@ export class EventForm {
 		const { event } = this.input;
 		const list = el.createDiv();
 		const people = (event?.attendees ?? []).filter((a) => !a.resource);
-		const note = el.createEl('p', { cls: 'vault-calendar-muted', text: 'Guests can see the description, checklist and links.' });
+		const note = el.createEl('p', { cls: 'daycal-muted', text: 'Guests can see the description, checklist and links.' });
 		const draw = () => {
 			list.empty();
 			const left = people.filter((p) => !this.removed.includes(p.email ?? ''));
 			for (const p of left) {
-				const row = list.createDiv({ cls: 'vault-calendar-entry' });
+				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: p.self ? 'You' : p.displayName || p.email || 'Guest' });
 				if (!p.self && p.email)
 					this.remover(row, `Remove ${p.displayName || p.email}`, () => {
@@ -466,7 +466,7 @@ export class EventForm {
 					});
 			}
 			this.added.forEach((email, i) => {
-				const row = list.createDiv({ cls: 'vault-calendar-entry' });
+				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: email });
 				this.remover(row, `Remove ${email}`, () => {
 					this.added.splice(i, 1);
@@ -476,7 +476,7 @@ export class EventForm {
 			note.toggle(left.length + this.added.length > 0);
 		};
 		draw();
-		if (event?.attendeesOmitted) el.createEl('p', { cls: 'vault-calendar-muted', text: 'This guest list is too long to change here.' });
+		if (event?.attendeesOmitted) el.createEl('p', { cls: 'daycal-muted', text: 'This guest list is too long to change here.' });
 		else
 			this.plus(el, 'Add guest', () =>
 				this.ask(el, [{ label: 'Email address', type: 'email' }], ([email = '']) => {
@@ -501,12 +501,12 @@ export class EventForm {
 			const { useDefault, overrides = [] } = now();
 			list.empty();
 			if (useDefault) {
-				const row = list.createDiv({ cls: 'vault-calendar-entry' });
+				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: 'This calendar\'s usual reminders' });
 				this.remover(row, 'Turn off reminders', () => set([]));
 			} else
 				overrides.forEach((o, i) => {
-					const row = list.createDiv({ cls: 'vault-calendar-entry' });
+					const row = list.createDiv({ cls: 'daycal-entry' });
 					row.createSpan({ text: `${o.method === 'email' ? 'Email, ' : ''}${formatReminder(o.minutes ?? 0)}` });
 					this.remover(row, 'Remove reminder', () => set(overrides.filter((_, k) => k !== i)));
 				});
@@ -565,9 +565,9 @@ export class EventForm {
 	private async submit(): Promise<void> {
 		if (this.save.disabled) return;
 		// Something typed into a small box but not added yet would otherwise be lost.
-		for (const box of Array.from(this.el.querySelectorAll('.vault-calendar-ask')))
-			if (Array.from(box.querySelectorAll('input')).some((i) => i.value.trim())) box.dispatchEvent(new Event('vault-calendar-add'));
-		if (this.el.querySelector('.vault-calendar-ask') && this.status.hasClass('is-problem')) return;
+		for (const box of Array.from(this.el.querySelectorAll('.daycal-ask')))
+			if (Array.from(box.querySelectorAll('input')).some((i) => i.value.trim())) box.dispatchEvent(new Event('daycal-add'));
+		if (this.el.querySelector('.daycal-ask') && this.status.hasClass('is-problem')) return;
 		this.save.disabled = true;
 		this.say('Saving…');
 		try {

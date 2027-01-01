@@ -7,11 +7,11 @@ import jsQR from 'jsqr';
 import qrcode from 'qrcode-generator';
 import { Auth, decodeLogin, encodeLogin, SCOPES, SignInError } from '../src/auth';
 import { GoogleCalendar, newEventId } from '../src/google';
-import { WRITABLE_CALENDARS } from '../src/local';
+import { TEST_CALENDARS } from '../src/local';
 import { FakeGoogle } from './fake-google';
 import { Platform, setRequestUrl } from './obsidian-stub';
 
-const TEST = WRITABLE_CALENDARS[0] as string;
+const TEST = TEST_CALENDARS?.[0] as string;
 const draft = () => ({ id: newEventId(), summary: 'Test', start: { dateTime: '2027-01-05T14:00:00Z' }, end: { dateTime: '2027-01-05T15:00:00Z' } });
 const client = { clientId: 'made-up-client-id-'.padEnd(71, 'x'), clientSecret: 'made-up-secret-'.padEnd(35, 'x') };
 let g: FakeGoogle;
@@ -89,7 +89,7 @@ test('the phone connects from the QR code without Node, then creates and deletes
 	await mac.auth.signIn(client);
 	const code = encodeLogin({ ...mac.auth.login!, refreshToken: mac.auth.login!.refreshToken });
 	// Draw a code of realistic length the way the plugin does, then read it back as a camera would.
-	const link = `obsidian://vault-calendar?vault=Calendar%20Test&code=${encodeLogin({ ...client, refreshToken: `1//0${'x'.repeat(100)}`, signedInAt: Date.now() })}`;
+	const link = `obsidian://daycal?vault=Calendar%20Test&code=${encodeLogin({ ...client, refreshToken: `1//0${'x'.repeat(100)}`, signedInAt: Date.now() })}`;
 	const qr = qrcode(0, 'L');
 	qr.addData(link);
 	qr.make();

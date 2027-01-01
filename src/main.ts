@@ -5,7 +5,7 @@ import { Editor } from './edit';
 import { type CalendarEntry, GoogleCalendar } from './google';
 import type { EventLink } from './link';
 import { liveChecks, type Result } from './livecheck';
-import { WRITABLE_CALENDARS } from './local';
+import { TEST_CALENDARS } from './local';
 import { EventNotes } from './notes';
 import { EventStore } from './store';
 import { CalendarView, ICON, VIEW_TYPE } from './view';
@@ -22,10 +22,10 @@ interface Settings {
 }
 
 /** Notes a "this and following" change while it's being made, in case the app is closed halfway. */
-const SPLIT = 'vault-calendar:split';
+const SPLIT = 'daycal:split';
 const CODE_VISIBLE_MS = 60_000;
 
-export default class VaultCalendar extends Plugin {
+export default class DayCal extends Plugin {
 	auth!: Auth;
 	google!: GoogleCalendar;
 	store!: EventStore;
@@ -75,9 +75,9 @@ export default class VaultCalendar extends Plugin {
 		this.registerEvent(vault.on('delete', draw));
 		this.registerEvent(workspace.on('layout-change', draw));
 		this.registerEvent(workspace.on('file-open', draw));
-		this.register(() => activeDocument.querySelectorAll('.vault-calendar-note-link').forEach((el) => el.remove()));
+		this.register(() => activeDocument.querySelectorAll('.daycal-note-link').forEach((el) => el.remove()));
 		this.addSettingTab(new SignInTab(this));
-		// For a Home Screen shortcut: obsidian://vault-calendar-open?vault=…
+		// For a Home Screen shortcut: obsidian://daycal-open?vault=…
 		this.registerObsidianProtocolHandler(`${PROTOCOL}-open`, () => void this.openCalendar());
 		// Any web page can open an obsidian:// link, so nothing is saved until the person confirms.
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
@@ -149,7 +149,7 @@ class SignInTab extends PluginSettingTab {
 	/** Kept until Google confirms, so trying again after a lost connection cannot make a second event. */
 	private busy = false;
 
-	constructor(private plugin: VaultCalendar) {
+	constructor(private plugin: DayCal) {
 		super(plugin.app, plugin);
 	}
 
@@ -162,7 +162,7 @@ class SignInTab extends PluginSettingTab {
 		else this.showPaste();
 		containerEl.createEl('p', { text: this.status, attr: { role: 'status' } });
 		if (this.results.length) {
-			const list = containerEl.createEl('ul', { cls: 'vault-calendar-checks' });
+			const list = containerEl.createEl('ul', { cls: 'daycal-checks' });
 			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
 		}
 		this.showPreferences();
@@ -262,12 +262,17 @@ class SignInTab extends PluginSettingTab {
 					}),
 				),
 		);
+		this.showPaste();
 	}
 
 	private showPaste(): void {
 		new Setting(this.containerEl)
-			.setName('Connect this device')
-			.setDesc('On your Mac, open this same screen and choose "Connect iPhone". Scan the code with the Camera app, or paste it here.')
+			.setName(Platform.isDesktopApp ? 'Or use a code' : 'Connect this device')
+			.setDesc(
+				Platform.isDesktopApp
+					? 'Already connected in another vault? Choose "Show code" there, then "Copy code", and paste it here.'
+					: 'On your Mac, open this same screen and choose "Show code". Scan the code with the Camera app, or paste it here.',
+			)
 			.addText((t) => {
 				t.inputEl.type = 'password';
 				t.setPlaceholder('Paste code').onChange((v) => {
@@ -291,7 +296,7 @@ class SignInTab extends PluginSettingTab {
 				}`,
 			)
 			.addButton((b) => b.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check()));
-		const [a, b] = WRITABLE_CALENDARS;
+		const [a, b] = TEST_CALENDARS ?? [];
 		if (a && b)
 			new Setting(el)
 				.setName('Editing checks')
@@ -363,7 +368,7 @@ class SignInTab extends PluginSettingTab {
 class CodeModal extends Modal {
 	private timer = 0;
 
-	constructor(private plugin: VaultCalendar) {
+	constructor(private plugin: DayCal) {
 		super(plugin.app);
 	}
 
@@ -380,7 +385,7 @@ class CodeModal extends Modal {
 		qr.addData(`obsidian://${PROTOCOL}?vault=${vault}&code=${code}`);
 		qr.make();
 		this.contentEl.createEl('img', {
-			cls: 'vault-calendar-qr',
+			cls: 'daycal-qr',
 			attr: { src: qr.createDataURL(4, 16), alt: 'QR code to connect your iPhone' },
 		});
 		new Setting(this.contentEl)
@@ -402,7 +407,7 @@ class CodeModal extends Modal {
 
 class ConnectModal extends Modal {
 	constructor(
-		private plugin: VaultCalendar,
+		private plugin: DayCal,
 		private code: string,
 		private connected: () => void = () => {},
 	) {

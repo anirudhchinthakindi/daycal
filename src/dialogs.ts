@@ -27,11 +27,11 @@ class Question<T> extends Modal {
 		no = 'Cancel',
 	) {
 		super(app);
-		this.modalEl.addClass('vault-calendar-question');
+		this.modalEl.addClass('daycal-question');
 		this.setTitle(title);
 		if (typeof fill === 'function') fill(this.contentEl);
 		else if (fill) this.contentEl.createEl('p', { text: fill });
-		const row = this.contentEl.createDiv({ cls: 'vault-calendar-choices' });
+		const row = this.contentEl.createDiv({ cls: 'daycal-choices' });
 		for (const c of choices)
 			row.createEl('button', { text: c.label, cls: c.style ?? '' }).addEventListener('click', () => {
 				this.answer = c.value;
@@ -68,7 +68,7 @@ export const askIn = (app: App): Ask => ({
 			app,
 			'Changed somewhere else',
 			(el) => {
-				const both = el.createDiv({ cls: 'vault-calendar-versions' });
+				const both = el.createDiv({ cls: 'daycal-versions' });
 				version(both, 'Yours', mine, theirs);
 				version(both, 'The other version', theirs, mine);
 			},
@@ -82,6 +82,6 @@ function version(el: HTMLElement, name: string, e: CalEvent, other: CalEvent): v
 	const show = (e: CalEvent) => [e.title, formatWhen(e), e.location ?? '', toPlain(e.description ?? '')];
 	const others = show(other);
 	show(e).forEach((text, i) => {
-		if (text || others[i]) box.createEl('p', { text: text || '(empty)', cls: text === others[i] ? 'vault-calendar-muted' : 'is-bold' });
+		if (text || others[i]) box.createEl('p', { text: text || '(empty)', cls: text === others[i] ? 'daycal-muted' : 'is-bold' });
 	});
 }

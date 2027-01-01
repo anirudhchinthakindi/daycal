@@ -1,7 +1,7 @@
 // The request wrapper is adapted from Google Calendar Tasks Sync (MIT, see THIRD_PARTY_NOTICES.md).
 import { requestUrl } from 'obsidian';
 import { SignInError } from './auth';
-import { WRITABLE_CALENDARS } from './local';
+import { TEST_CALENDARS } from './local';
 import { type CalEvent, EVENT_FIELDS, fromGoogle, type GoogleEvent, type GoogleTime, modernColor, toDate } from './model';
 
 const API = 'https://www.googleapis.com/calendar/v3';
@@ -249,7 +249,7 @@ export class GoogleCalendar {
 }
 
 function check(calendarId: string): void {
-	if (!WRITABLE_CALENDARS.includes(calendarId)) throw new Error('Blocked: this version can only change your test calendars.');
+	if (TEST_CALENDARS && !TEST_CALENDARS.includes(calendarId)) throw new Error('Blocked: this copy can only change your test calendars.');
 }
 const eventPath = (calendarId: string, id: string) => `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`;
 /** An event time as an instant. All-day dates count as midnight UTC, which keeps their order. */
