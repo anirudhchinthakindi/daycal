@@ -174,6 +174,16 @@ export class ChecklistEditor {
 		if (row) this.turn(row, list);
 	}
 
+	/** Puts the cursor at the end of a line, or of everything. */
+	focus(line = ''): void {
+		const row = (line && this.rows.find((r) => r.text.value.split('\n').includes(line))) || this.rows[this.rows.length - 1];
+		if (!row) return;
+		const at = line ? `\n${row.text.value}\n`.indexOf(`\n${line}\n`) : -1;
+		const end = at < 0 ? row.text.value.length : at + line.length;
+		row.text.focus();
+		row.text.setSelectionRange(end, end);
+	}
+
 	addItem(): void {
 		const only = this.rows.length === 1 && this.rows[0];
 		if (only && !only.box && !only.text.value) this.turn(only, true);

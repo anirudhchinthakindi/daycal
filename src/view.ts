@@ -9,10 +9,12 @@ import { button as plainButton, dragRow } from './checklist';
 import { askIn, choose, reason } from './dialogs';
 import { Cancelled, type Change, type Done, type When } from './edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
-import { newEventId } from './google';
+import { GoogleError, newEventId } from './google';
+import { describe } from './store';
+import { type EventLink, sameEvent } from './link';
 import type VaultCalendar from './main';
-import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, toDate } from './model';
-import { renderEvent } from './panel';
+import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, toDate } from './model';
+import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { SearchPane } from './searchpane';
 import { Slider } from './slide';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
@@ -77,6 +79,13 @@ const sliding: typeof timeGridPlugin = {
 		),
 	} as typeof timeGridPlugin.views,
 };
+
+const isPast = (e: CalEvent) => toDate(e.end) < new Date();
+
+interface Full {
+	event: GoogleEvent;
+	series: GoogleEvent | null;
+}
 
 /** Lifting the finger after a long-press also counts as a click, which would land beside the new sheet and close it. */
 function skipNextClick(): void {
@@ -166,7 +175,7 @@ export class CalendarView extends ItemView {
 		this.registerDomEvent(window, 'focus', wake);
 		this.registerDomEvent(window, 'online', wake);
 		this.registerDomEvent(window, 'offline', () => this.update());
-		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => leaf === this.leaf && wake()));
+		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => (leaf === this.leaf ? wake() : this.sheet?.close())));
 		this.registerInterval(window.setInterval(wake, REFRESH_MS));
 	}
 
@@ -289,6 +298,7 @@ export class CalendarView extends ItemView {
 			// FullCalendar measures its rows again only when an option changes. Without this, events stay at the
 			// old height and sit beside the wrong hours. The tiny fraction is there to make the value differ.
 			this.calendar?.setOption('eventMinHeight', 20 + slot / 10_000);
+			this.clearNow();
 		};
 		apply();
 		let before = slot;
@@ -332,6 +342,13 @@ export class CalendarView extends ItemView {
 			initialDate: date ?? (type === 'timeGridWeek' && !(saved?.view === type && back !== now && saved.savedOn === dayKey(now)) ? this.weekOf(back) : back),
 			firstDay: weekStart,
 			nowIndicator: true,
+			// The time itself, in the hour column.
+			nowIndicatorContent: ({ isAxis, date }) => {
+				if (!isAxis) return '';
+				window.requestAnimationFrame(() => this.clearNow());
+				return format(date, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '');
+			},
+			defaultRangeSeparator: ' – ',
 			scrollTime: `${String(Math.max(0, now.getHours() - 2)).padStart(2, '0')}:00:00`,
 			scrollTimeReset: false,
 			slotDuration: '00:30:00',
@@ -395,7 +412,7 @@ export class CalendarView extends ItemView {
 	}
 
 	private toInput(e: CalEvent): EventInput {
-		const past = toDate(e.end) < new Date();
+		const past = isPast(e);
 		return {
 			id: `${e.calendarId}/${e.id}`,
 			title: e.title,
@@ -450,8 +467,11 @@ export class CalendarView extends ItemView {
 		const { store } = this.plugin;
 		const calendar = this.calendar;
 		if (!calendar) return;
+		const events = store.events(calendar.view.activeStart, calendar.view.activeEnd);
 		const signature = JSON.stringify([
-			store.events(calendar.view.activeStart, calendar.view.activeEnd),
+			events,
+			// Events turn gray as they end.
+			events.filter(isPast).length,
 			store.calendars.map((c) => [c.id, c.color]),
 			this.selected && [this.selected.calendarId, this.selected.id],
 			store.offline,
@@ -491,6 +511,15 @@ export class CalendarView extends ItemView {
 	}
 
 	// ---- Dates ----
+
+	/** Hides the hour that the current time would sit on, such as 10 PM at 10:12. */
+	private clearNow(): void {
+		const now = this.contentEl.querySelector('.fc-timegrid-now-indicator-arrow')?.getBoundingClientRect();
+		for (const el of Array.from(this.contentEl.querySelectorAll('.fc-timegrid-slot-label-cushion'))) {
+			const hour = el.getBoundingClientRect();
+			el.toggleClass('is-under-now', !!now && hour.top < now.bottom && hour.bottom > now.top);
+		}
+	}
 
 	/** The first day on screen. In a month, the date it was opened with. */
 	private first(): Date {
@@ -734,19 +763,36 @@ export class CalendarView extends ItemView {
 		});
 	}
 
-	private async edit(e: CalEvent): Promise<void> {
+	/** The whole event from Google, fetched when its panel opens so that editing can start at once. */
+	private full: { of: CalEvent; loading: Promise<Full>; now?: Full } | null = null;
+	/** The saved copy leaves out parts that the form needs, such as guests' addresses. */
+	private fetchFull(e: CalEvent): { loading: Promise<Full>; now?: Full } {
+		const { full } = this;
+		if (full && JSON.stringify(full.of) === JSON.stringify(e)) return full;
 		const { google } = this.plugin;
-		let event: FormInput['event'];
-		let series: FormInput['series'];
+		const loading = google.get(e.calendarId, e.id).then(async (event) => ({ event, series: event.recurringEventId ? await google.get(e.calendarId, event.recurringEventId) : null }));
+		const mine: NonNullable<typeof this.full> = (this.full = { of: e, loading });
+		loading.then(
+			(now) => (mine.now = now),
+			// Editing tries again, and says so if it fails then.
+			() => this.full === mine && (this.full = null),
+		);
+		return mine;
+	}
+
+	private async edit(e: CalEvent, field?: Field, spot?: Spot): Promise<void> {
+		let full: Full;
 		try {
-			// The saved copy leaves out parts that the form needs, such as guests' addresses.
-			event = await google.get(e.calendarId, e.id);
-			series = event.recurringEventId ? await google.get(e.calendarId, event.recurringEventId) : null;
+			const { now, loading } = this.fetchFull(e);
+			// Without waiting when possible. An iPhone may only open its keyboard during the press itself.
+			full = now ?? (await loading);
 		} catch (error) {
 			new Notice(`Couldn't open this event for editing. ${error instanceof Error ? error.message : String(error)}`);
 			return;
 		}
+		const { event, series } = full;
 		const shown = fromGoogle(e.calendarId, event);
+		this.full = null;
 		if (!shown) {
 			new Notice('This event was deleted somewhere else.');
 			this.refresh();
@@ -754,14 +800,15 @@ export class CalendarView extends ItemView {
 		}
 		if (!this.isOpen(e) || this.form) return;
 		this.selected = shown;
-		this.openForm({ calendarId: e.calendarId, when: whenOf(shown), event, series }, async (change) => {
+		const form = this.openForm({ calendarId: e.calendarId, when: whenOf(shown), event, series }, async (change) => {
 			const locked = this.store.locked(shown);
 			if (locked) throw new Error(locked);
 			return this.plugin.inTurn(() => this.plugin.editor.change(shown, change, askIn(this.app)));
 		});
+		if (field) form.focus(field, spot);
 	}
 
-	private openForm(input: FormInput, save: (change: Change) => Promise<Done>): void {
+	private openForm(input: FormInput, save: (change: Change) => Promise<Done>): EventForm {
 		if (!input.event) this.selected = null;
 		const form = (this.form = new EventForm(this.app, input, this.store.open, {
 			save: async (change) => {
@@ -791,6 +838,7 @@ export class CalendarView extends ItemView {
 		}));
 		this.placeForm();
 		this.update();
+		return form;
 	}
 
 	/** Puts the form in the panel or sheet that is there now. */
@@ -865,14 +913,70 @@ export class CalendarView extends ItemView {
 	/** What the panel shows, to tell whether it has to be drawn again. */
 	private panel = '';
 	private panelKey(e: CalEvent): string {
-		return JSON.stringify([e, this.store.locked(e), this.store.open.map((c) => [c.id, c.name])]);
+		return JSON.stringify([e, this.store.locked(e), this.store.open.map((c) => [c.id, c.name]), this.noted]);
+	}
+
+	/** The notes of the event on show. Looked up again only when notes change, because that reads the whole vault's properties. */
+	private noted = '';
+	private note(e: CalEvent): void {
+		const { own, series } = this.plugin.notes.find(e);
+		this.noted = [...own, ...series].map((f) => f.path).join('\n');
+	}
+	notesChanged(): void {
+		if (!this.selected || this.form) return;
+		const before = this.noted;
+		this.note(this.selected);
+		if (this.noted !== before) this.showEvent(this.latest(this.selected));
+	}
+
+	/** Goes to the event that a note belongs to. */
+	async openLink({ calendarId, id }: EventLink): Promise<void> {
+		if (!this.calendar) {
+			new Notice('Connect Google Calendar first.');
+			return;
+		}
+		if (!(await this.leave())) return;
+		const now = Date.now();
+		// The next date of a series, or else its last one.
+		const pick = (events: CalEvent[]) => {
+			const dates = events.filter((e) => e.calendarId === calendarId && e.seriesId === id).sort((a, b) => +toDate(a.start) - +toDate(b.start));
+			return events.find((e) => e.calendarId === calendarId && sameEvent(e.id, id)) ?? dates.find((e) => +toDate(e.end) > now) ?? dates[dates.length - 1];
+		};
+		let found = pick(this.store.all());
+		try {
+			if (!found) {
+				const { google } = this.plugin;
+				const event = await google.get(calendarId, id);
+				const first = fromGoogle(calendarId, event);
+				if (first && !event.recurrence) found = first;
+				for (const from of first && event.recurrence ? [new Date(now), toDate(first.start)] : []) found ??= pick(await google.events(calendarId, from, addDays(from, 400)));
+			}
+		} catch (e) {
+			if (!(e instanceof GoogleError && (e.status === 404 || e.status === 410))) {
+				new Notice(describe(e).kind === 'offline' ? 'Connect to the internet to find this event.' : describe(e).text);
+				return;
+			}
+		}
+		// It may have been moved to another calendar in another app.
+		found ??= this.store.all().find((e) => sameEvent(e.id, id));
+		if (!found) {
+			new Notice('This event isn\'t in Google Calendar anymore. Your note is unchanged.');
+			return;
+		}
+		this.sheet?.close();
+		this.fromSearch = false;
+		const start = toDate(found.start);
+		this.goTo(start, found.allDay ? new Date() : start);
+		this.showEvent(found);
 	}
 
 	private showEvent(e: CalEvent): void {
+		this.note(e);
 		const same = this.isOpen(e);
 		const scroll = this.els.side.scrollTop;
 		this.selected = e;
 		this.panel = this.panelKey(e);
+		if (!this.store.locked(e)) this.fetchFull(e);
 		if (!same) this.update();
 		const back = this.fromSearch && this.search ? () => this.backToResults() : null;
 		if (this.phone) {
@@ -882,23 +986,36 @@ export class CalendarView extends ItemView {
 		const boxes = () => Array.from(this.els.side.querySelectorAll('input'));
 		const at = same ? boxes().indexOf(activeDocument.activeElement as HTMLInputElement) : -1;
 		const side = this.clearSide(back);
-		side.createEl('h2', { text: e.title });
+		this.titleOf(side, e);
 		this.fillEvent(side, e);
 		if (same) side.scrollTop = scroll;
 		// Ticking a box with the keyboard keeps the place in the list.
 		boxes()[at]?.focus();
 	}
 
+	titleOf(el: HTMLElement, e: CalEvent): void {
+		const title = el.createEl('h2', { text: e.title });
+		if (this.store.locked(e)) return;
+		pressable(title, (press) => {
+			const at = press ? activeDocument.caretRangeFromPoint?.(press.clientX, press.clientY)?.startOffset : undefined;
+			void this.edit(e, 'title', at === undefined ? {} : { at });
+		});
+	}
+
 	fillEvent(el: HTMLElement, e: CalEvent): void {
 		const { store } = this;
+		const notes = this.plugin.notes.find(e);
 		renderEvent(el, this.app, e, this.entry(e), {
 			locked: store.locked(e),
 			calendars: store.open,
 			tick: (mark, done) => void this.act(() => this.plugin.editor.tick(this.latest(e), mark, done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e))),
 			move: (calendarId) => void this.change(e, { calendarId }),
 			...(store.lockedReply(e) ? {} : { reply: (reply) => void this.change(e, { reply }) }),
-			edit: () => void this.edit(e),
+			edit: (field, spot) => void this.edit(e, field, spot),
 			remove: () => void this.remove(e),
+			notes,
+			openNote: (file) => this.plugin.notes.open(file),
+			addNote: (at) => this.plugin.notes.menu(e, at, notes),
 		});
 		if (!store.hidden.has(e.calendarId)) return;
 		const row = el.createDiv({ cls: 'vault-calendar-hidden-note' });
@@ -993,7 +1110,7 @@ class EventSheet extends Modal {
 		const scroll = this.contentEl.scrollTop;
 		this.clear(e.title);
 		if (back) this.contentEl.createEl('button', { text: 'Back to results', cls: 'vault-calendar-plain' }).addEventListener('click', back);
-		this.contentEl.createEl('h2', { text: e.title });
+		this.view.titleOf(this.contentEl, e);
 		this.view.fillEvent(this.contentEl, e);
 		this.contentEl.scrollTop = scroll;
 	}
