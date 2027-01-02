@@ -23,10 +23,11 @@ import { AvailabilityModal } from './availability';
 import { type Command, CommandMenu, keyText, ZoneMenu } from './commands';
 import { swatches, UpcomingPane } from './upcoming';
 import { type Action, bubble, type Extra, onHold, skipNextClick } from './hold';
+import { EventMover } from './move';
 import { daysView, dragging, sizeOf, SLIDING, sliding } from './gridkit';
-import { dayHeading, eventText, twoZones, minutes, onceEach, roomBelow, wholeHour, zoneName } from './gridtext';
+import { dayHeading, eventText, hourRange, twoZones, minutes, onceEach, roomBelow, wholeHour, zoneName } from './gridtext';
 import { CalendarsSheet, EventSheet, renderCalendarList, ShortcutsModal, WaitingModal } from './sheets';
-import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
+import { onPinch, onSidewaysScroll, onSwipe, pages, settleFrom } from './swipe';
 
 export const VIEW_TYPE = 'daycal';
 /** Obsidian's own daily note button already uses the plain calendar. */
@@ -104,6 +105,7 @@ export class CalendarView extends ItemView {
 	/** Search results or tasks, kept while one of their events is open. */
 	private list: ListPane | null = null;
 	private slider: Slider | null = null;
+	private mover: EventMover | null = null;
 	/** The view the slider was last measured for. */
 	private measured = '';
 	private soon = 0;
@@ -137,7 +139,7 @@ export class CalendarView extends ItemView {
 					run();
 					return false;
 				});
-		scope.register([], 'Escape', () => this.closeSide());
+		scope.register([], 'Escape', () => (this.mover?.cancel() ? false : this.closeSide()));
 	}
 
 	/** Everything that has a key or a place in the command menu. */
@@ -242,6 +244,7 @@ export class CalendarView extends ItemView {
 		const wake = () => this.tick();
 		this.registerDomEvent(activeDocument, 'visibilitychange', wake);
 		this.registerDomEvent(window, 'focus', wake);
+		this.closeByClick();
 		this.registerDomEvent(window, 'online', wake);
 		this.registerDomEvent(window, 'offline', () => this.update());
 		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => (leaf === this.leaf ? wake() : this.sheet?.close())));
@@ -253,6 +256,7 @@ export class CalendarView extends ItemView {
 		this.sheet?.close();
 		this.list?.stop();
 		window.clearTimeout(this.soon);
+		this.mover?.stop();
 		this.slider?.stop();
 		this.calendar?.destroy();
 		this.calendar = null;
@@ -282,6 +286,7 @@ export class CalendarView extends ItemView {
 		const date = this.calendar?.getDate();
 		const view = this.calendar?.view.type;
 		const scrolled = this.hoursBox()?.scrollTop;
+		this.mover?.stop();
 		this.slider?.stop();
 		this.slider = null;
 		this.measured = '';
@@ -360,6 +365,7 @@ export class CalendarView extends ItemView {
 			size: () => sizeOf(this.calendar?.view.type ?? '', !this.plugin.settings.weekends),
 			shift: (by) => this.calendar?.gotoDate(this.step(this.first(), by)),
 			resized: () => this.calendar?.updateSize(),
+			passed: () => this.renderDates(),
 		}));
 		this.onDates();
 		const turn = (d: 1 | -1) => this.turn(d);
@@ -377,8 +383,39 @@ export class CalendarView extends ItemView {
 		});
 		grid.addEventListener('dblclick', (e) => {
 			if (this.phone || (e.target as HTMLElement).closest('.fc-event, a, button, .fc-popover')) return;
-			const spot = this.spotAt(e.clientX, e.clientY);
+			// The first click may have closed the panel, which moves the days.
+			const spot = this.press.spot;
 			if (spot) void this.create(whenAt(spot));
+		});
+		this.mover = new EventMover({
+			grid, pane, slider,
+			days: () => sizeOf(this.calendar?.view.type ?? '', !this.plugin.settings.weekends)?.days ?? 0,
+			event: (el) => {
+				const e = events.get(el);
+				return e && !this.store.locked(e) ? e : null;
+			},
+			shown: (e) => {
+				const key = keyOf(e), many = this.movesWith(e);
+				return Array.from(grid.querySelectorAll<HTMLElement>('.fc-event')).flatMap((el) => {
+					const at = events.get(el), its = at && keyOf(at);
+					return its && (its === key || (many && this.picked.has(its))) ? [{ el, own: its === key }] : [];
+				}).sort((a, b) => +b.own - +a.own).map((x) => x.el);
+			},
+			count: (e) => (this.movesWith(e) ? this.picked.size : 1),
+			hoursBox: () => this.hoursBox(),
+			begin: () => {
+				this.closeMenu?.();
+				grid.querySelector<HTMLElement>('.fc-popover-close')?.click();
+			},
+			turn: (direction) => {
+				turn(direction);
+				settleFrom(grid, direction * 140);
+			},
+			first: () => this.leading(),
+			back: (to) => this.slideTo(to),
+			placed: (e, start, allDay) => this.placed(e, start, allDay),
+			clock: ({ start, end }) => hourRange(toDate(start), toDate(end)),
+			drop: (e, start, allDay) => this.dragged(e, start, allDay),
 		});
 		this.zoomHours(pane, grid);
 		if (this.phone) {
@@ -542,6 +579,8 @@ export class CalendarView extends ItemView {
 			selectable: true,
 			editable: true,
 			eventResizableFromStart: true,
+			// See move.ts.
+			eventStartEditable: false,
 			snapDuration: '00:15:00',
 			// A plain click on empty space does nothing.
 			selectMinDistance: this.phone ? 0 : 6,
@@ -557,11 +596,8 @@ export class CalendarView extends ItemView {
 				if (mark) this.emptyMenu(mark, { start, allDay }, make);
 				else make();
 			},
-			eventDragStart: () => void (this.moving = true),
 			eventResizeStart: () => void (this.moving = true),
-			eventDragStop: () => this.letGo(),
 			eventResizeStop: () => this.letGo(),
-			eventDrop: ({ event }) => this.dragged(event.extendedProps.source as CalEvent, event.start as Date, event.allDay),
 			eventResize: ({ event }) => this.resized(event.extendedProps.source as CalEvent, event.start as Date, event.end as Date),
 		};
 	}
@@ -579,7 +615,8 @@ export class CalendarView extends ItemView {
 			end: e.end,
 			allDay: e.allDay,
 			source: e,
-			editable: !this.store.locked(e),
+			startEditable: false,
+			durationEditable: !this.store.locked(e),
 			tint: e.color ?? this.entry(e)?.color ?? '#616161',
 			classNames: [
 				...(past ? ['is-past'] : []),
@@ -606,26 +643,33 @@ export class CalendarView extends ItemView {
 			queueMicrotask(() => this.slider?.layout());
 		}
 		const date = this.calendar === calendar ? calendar.getDate() : new Date();
-		const near = this.near();
 		this.app.saveLocalStorage(SAVED_VIEW, { view: calendar.view.type, date: dayKey(date), savedOn: dayKey(new Date()) });
-		this.miniMonth = near;
-		const { type, currentStart, currentEnd, title } = calendar.view;
+		this.renderDates();
+		// Sliding passes many days, and only the last ones need fetching.
+		window.clearTimeout(this.soon);
+		this.soon = window.setTimeout(() => this.refresh(), 250);
+	}
+
+	/** Names the days on screen, above the calendar and beside it. */
+	private renderDates(): void {
+		const { calendar } = this;
+		if (!calendar) return;
+		const near = (this.miniMonth = this.near());
+		const { type, title } = calendar.view;
+		const { start, end } = this.onScreen();
 		const size = sizeOf(type, !this.plugin.settings.weekends);
 		const long = { year: 'numeric', month: 'long' } as const;
 		this.els.title.setText(
 			this.phone ? format(near, { month: 'short', year: 'numeric' })
-			: !size ? (type === 'agenda' ? calendar.formatRange(currentStart, currentEnd, { year: 'numeric', month: 'short', day: 'numeric', isEndExclusive: true }) : title)
-			: size.days === 1 ? format(currentStart, { ...long, day: 'numeric' })
+			: !size ? (type === 'agenda' ? calendar.formatRange(start, end, { year: 'numeric', month: 'short', day: 'numeric', isEndExclusive: true }) : title)
+			: size.days === 1 ? format(start, { ...long, day: 'numeric' })
 			// The month that most of the days are in.
-			: format(this.step(currentStart, Math.floor(size.days / 2)), long),
+			: format(this.step(start, Math.floor(size.days / 2)), long),
 		);
 		if (this.phone) for (const b of Array.from(this.els.views.children)) b.setAttribute('aria-pressed', String(b.getAttribute('data-view') === type));
 		else this.els.views.setText(viewName(type));
 		this.renderStrip();
 		this.renderMini();
-		// Sliding passes many days, and only the last ones need fetching.
-		window.clearTimeout(this.soon);
-		this.soon = window.setTimeout(() => this.refresh(), 250);
 	}
 
 	/** Draws the events that are new or different. The others stay as they are, so nothing flickers. */
@@ -725,10 +769,21 @@ export class CalendarView extends ItemView {
 		const view = this.calendar?.view;
 		return !view ? new Date() : view.type in SLIDING ? view.currentStart : (this.calendar as Calendar).getDate();
 	}
+	/** The days on screen, also while they slide past. */
+	private onScreen(): { start: Date; end: Date } {
+		const view = this.calendar?.view, by = this.slider?.passed ?? 0;
+		if (!view) return { start: new Date(), end: new Date() };
+		const { currentStart: start, currentEnd: end } = view;
+		return by ? { start: this.step(start, by), end: addDays(this.step(addDays(end, -1), by), 1) } : { start, end };
+	}
+	private leading(): Date {
+		return this.slider?.passed ? this.onScreen().start : this.first();
+	}
 	/** Today if it's on screen, so switching views or adding an event starts there. */
 	private near(): Date {
 		const view = this.calendar?.view, now = new Date();
-		return view && now >= view.currentStart && now < view.currentEnd ? now : this.first();
+		const { start, end } = this.onScreen();
+		return view && now >= start && now < end ? now : this.leading();
 	}
 	private show(type: string, date = this.near()): void {
 		const { calendar } = this;
@@ -766,11 +821,17 @@ export class CalendarView extends ItemView {
 		}
 		let to = week ? this.weekOf(date) : toDate(dayKey(date));
 		while (this.leavesOut(to)) to = addDays(to, 1);
+		this.slideTo(to);
+	}
+	/** Puts a day first. */
+	private slideTo(to: Date): void {
 		const first = toDate(dayKey(this.first()));
 		const sign = to < first ? -1 : 1;
 		let by = 0;
 		for (let at = first; by < 10 && dayKey(at) !== dayKey(to); by++) at = this.step(at, sign);
-		if (!this.slider?.go(sign * by)) this.calendar?.gotoDate(to);
+		if (this.slider?.go(sign * by)) return;
+		this.slider?.reset();
+		this.calendar?.gotoDate(to);
 	}
 	private fit(): void {
 		if (this.slider?.on) this.slider.layout();
@@ -801,7 +862,8 @@ export class CalendarView extends ItemView {
 	private dayButton(parent: HTMLElement, day: Date, text: string): HTMLElement {
 		const view = this.calendar?.view;
 		const range = view && view.type !== 'dayGridMonth' && view.type !== 'agenda';
-		const on = view && (range ? day >= view.currentStart && day < view.currentEnd && !this.leavesOut(day) : dayKey(day) === dayKey(this.calendar?.getDate() as Date));
+		const { start, end } = this.onScreen();
+		const on = view && (range ? day >= start && day < end && !this.leavesOut(day) : dayKey(day) === dayKey(this.calendar?.getDate() as Date));
 		const today = dayKey(day) === dayKey(new Date());
 		const b = parent.createEl('button', {
 			cls: `daycal-day${on ? ' is-on' : ''}${today ? ' is-today' : ''}`,
@@ -820,7 +882,7 @@ export class CalendarView extends ItemView {
 		const el = this.els.strip;
 		el.empty();
 		if (!this.phone) return;
-		const first = this.weekOf(this.first());
+		const first = this.weekOf(this.leading());
 		for (let i = 0; i < 7; i++) {
 			const day = addDays(first, i);
 			const b = this.dayButton(el, day, String(day.getDate()));
@@ -996,9 +1058,13 @@ export class CalendarView extends ItemView {
 			: { start: start.toISOString(), end: new Date(+start + (switched ? 1_800_000 : length)).toISOString(), allDay };
 	}
 
+	/** True if the other selected events move along with this one. */
+	private movesWith(e: CalEvent): boolean {
+		return this.picked.size > 1 && this.picked.has(keyOf(e));
+	}
+
 	private dragged(e: CalEvent, start: Date, allDay: boolean): void {
-		const others = this.picked.has(keyOf(e)) && this.picked.size > 1 && allDay === e.allDay ? [...this.picked.values()] : null;
-		if (!others) return void this.change(e, { when: this.placed(e, start, allDay) });
+		if (!this.movesWith(e) || allDay !== e.allDay) return void this.change(e, { when: this.placed(e, start, allDay) });
 		const from = toDate(e.start);
 		const days = Math.round((+toDate(dayKey(start)) - +toDate(dayKey(from))) / 86_400_000);
 		const mins = (start.getHours() - from.getHours()) * 60 + start.getMinutes() - from.getMinutes();
@@ -1521,6 +1587,28 @@ export class CalendarView extends ItemView {
 	}
 
 	/** Closes what is open at the side. Returns false when it handled the key. */
+	/** Where the mouse last went down. The second press of a double-click keeps the place of the first. */
+	private press: { x: number; y: number; at: number; empty: boolean; spot: Place | null; busy: boolean } = { x: 0, y: 0, at: 0, empty: false, spot: null, busy: false };
+
+	/** A click beside the events does what Escape does. */
+	private closeByClick(): void {
+		const el = this.contentEl;
+		// Before an open menu sees the press and closes itself: then that was all the click was for.
+		this.registerDomEvent(el.win, 'pointerdown', (e) => {
+			if (!el.contains(e.target as Node)) return;
+			const { clientX: x, clientY: y, timeStamp: at } = e, { press } = this;
+			const again = at - press.at < 500 && Math.hypot(x - press.x, y - press.y) < 4;
+			const empty = !(e.target as HTMLElement).closest('.fc-event, a, button, input, label, select, textarea, [role=button], .daycal-side, .daycal-bubble, .fc-popover, .daycal-toast');
+			this.press = { x, y, at, empty, spot: again ? press.spot : this.spotAt(x, y), busy: !!this.closeMenu || !!this.els.grid.querySelector('.fc-popover') };
+		}, { capture: true });
+		this.registerDomEvent(el, 'click', (e) => {
+			const { press } = this;
+			// What was pressed can be gone by now, such as a detail that turned into a field.
+			if (this.phone || !press.empty || press.busy || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) return;
+			this.closeSide();
+		});
+	}
+
 	private closeSide(): false | undefined {
 		if (!this.els.side.hasClass('is-open')) return undefined;
 		if (this.form) void this.leave().then((left) => left && this.shutSide());

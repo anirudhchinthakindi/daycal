@@ -27,10 +27,12 @@ function checkbox(e: CalEvent, tick: (e: CalEvent, done: boolean) => void): HTML
 function hours({ event, view }: EventContentArg): string {
 	const { start, end, allDay } = event;
 	if (allDay || !start) return '';
-	const clock = (d: Date) => (d.getMinutes() ? format(d, { hour: 'numeric', minute: '2-digit' }) : wholeHour(d));
-	const from = clock(start);
-	if (view.type === 'dayGridMonth' || !end || +end === +start) return from;
-	const to = clock(end);
+	return view.type === 'dayGridMonth' || !end || +end === +start ? clock(start) : hourRange(start, end);
+}
+
+const clock = (d: Date) => (d.getMinutes() ? format(d, { hour: 'numeric', minute: '2-digit' }) : wholeHour(d));
+export function hourRange(start: Date, end: Date): string {
+	const from = clock(start), to = clock(end);
 	const half = / ?[AP]M$/i;
 	return `${half.exec(from)?.[0] === half.exec(to)?.[0] ? from.replace(half, '') : from} – ${to}`;
 }

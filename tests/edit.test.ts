@@ -352,3 +352,59 @@ test('the checks for real Google pass on the pretend one and leave nothing behin
 	assert.deepEqual([...x.cal.seen('a'), ...x.cal.seen('b')], []);
 	assert.equal(x.cal.mail.length, 0);
 });
+
+const ME = { email: 'me@x', self: true, responseStatus: 'needsAction' };
+const answers = (a: ReturnType<typeof app>, id: string) => (a.cal.find('a', id)?.attendees as Array<{ email: string; responseStatus?: string }>).map((p) => `${p.email} ${p.responseStatus}`);
+
+test('a guest can answer, also when Google hides the other guests or the event changed meanwhile', async () => {
+	const a = app();
+	const invite = { start: t('2027-01-05', '09:00'), end: t('2027-01-05', '10:00'), organizer: { email: 'boss@x' } };
+	a.cal.add('a', { id: 'open1', summary: 'Open', ...invite, attendees: [{ email: 'boss@x', responseStatus: 'accepted' }, ME] } as never, { id: 'hidden1', summary: 'Hidden', ...invite, attendees: [ME], attendeesOmitted: true } as never, { id: 'mail1', summary: 'Flight', ...invite, organizer: { self: true }, eventType: 'fromGmail', attendees: [ME] } as never);
+	await a.refresh();
+	a.answers.send = 'all';
+	a.cal.touch('a', 'open1', { summary: 'Open, new name' });
+	const done = await a.editor.change(a.on('2027-01-05', 'Open'), { reply: 'tentative' }, a.ask);
+	assert.equal(done.text, 'You replied Maybe.');
+	assert.deepEqual(answers(a, 'open1'), ['boss@x accepted', 'me@x tentative']);
+	assert.deepEqual(a.cal.writes.at(-1)?.body, { attendeesOmitted: true, attendees: [{ ...ME, responseStatus: 'tentative' }] });
+	await a.editor.change(a.on('2027-01-05', 'Hidden'), { reply: 'accepted' }, a.ask);
+	assert.deepEqual(answers(a, 'hidden1'), ['me@x accepted']);
+	await a.editor.change(a.on('2027-01-05', 'Flight'), { reply: 'declined' }, a.ask);
+	assert.deepEqual(answers(a, 'mail1'), ['me@x declined']);
+	assert.deepEqual(a.asked, ['notify:reply', 'notify:reply'], 'nobody to write to for the last one, and no question about the new name');
+	await done.undo?.();
+	assert.deepEqual(answers(a, 'open1'), ['boss@x accepted', 'me@x needsAction']);
+	await a.settled();
+});
+
+test('a repeating invitation is answered for one date or for all, also dates that were changed on their own', async () => {
+	const a = app();
+	a.weekly('class', { organizer: { email: 'boss@x' }, attendees: [{ email: 'boss@x', responseStatus: 'accepted' }, ME] });
+	await a.refresh();
+	const state = () => a.shown('Class').slice(0, 3).map((e) => e.reply);
+	await a.editor.change(a.on('2027-01-12'), { reply: 'declined' }, a.ask);
+	assert.deepEqual(state(), ['needsAction', 'declined', 'needsAction']);
+	await a.refresh();
+	assert.deepEqual(state(), ['needsAction', 'declined', 'needsAction']);
+	a.answers.scope = 'all';
+	const all = await a.editor.change(a.on('2027-01-05'), { reply: 'accepted' }, a.ask);
+	assert.deepEqual(state(), ['accepted', 'accepted', 'accepted']);
+	await a.refresh();
+	assert.deepEqual(state(), ['accepted', 'accepted', 'accepted']);
+	assert.deepEqual(a.asked.filter((x) => x.startsWith('scope')), ['scope:this,all', 'scope:this,all']);
+	await all.undo?.();
+	await a.refresh();
+	assert.deepEqual(state(), ['needsAction', 'declined', 'needsAction']);
+});
+
+test('an answer that was cut off, or crossed another change, is sent again only if it didn\'t arrive', async () => {
+	const a = app();
+	a.cal.add('a', { id: 'x1', summary: 'Talk', start: t('2027-01-05', '09:00'), end: t('2027-01-05', '10:00'), organizer: { email: 'boss@x' }, attendees: [{ email: 'boss@x' }, ME] } as never);
+	await a.refresh();
+	a.answers.send = 'all';
+	a.ask.notify = async () => (a.cal.touch('a', 'x1', { location: 'Hall 2' }), 'all');
+	await a.editor.change(a.on('2027-01-05'), { reply: 'accepted' }, a.ask);
+	assert.equal(a.cal.find('a', 'x1')?.location, 'Hall 2');
+	assert.deepEqual(answers(a, 'x1'), ['boss@x undefined', 'me@x accepted']);
+	assert.equal(a.cal.mail.length, 1);
+});

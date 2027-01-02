@@ -14,32 +14,84 @@ export function button(parent: HTMLElement, info: DomElementInfo): HTMLButtonEle
 	return b;
 }
 
+const DROP_MS = 180;
+/** Ends the last drop at once, when the next drag begins before its row has come to rest. */
+let settle = () => {};
+
 /**
- * A handle that moves its row among its neighbors as the pointer goes past them. `shift` moves the row by one place, and
- * says whether it could.
+ * A handle that moves its row among its neighbors. The row follows the pointer, and the others make room for it. `shift`
+ * moves the row by one place, and says whether it could. It's called once the row has come to rest.
  */
 export function dragRow(grip: HTMLElement, row: HTMLElement, shift: (by: 1 | -1) => boolean, done?: () => void): void {
 	grip.addEventListener('pointerdown', (down) => {
+		if (down.button || !row.parentElement) return;
 		down.preventDefault();
+		settle();
 		grip.setPointerCapture(down.pointerId);
+		const list = row.parentElement;
+		const rows = Array.from(list.children) as HTMLElement[];
+		const at = rows.indexOf(row);
+		const boxes = rows.map((x) => x.getBoundingClientRect());
+		const own = boxes[at] as DOMRect, next = boxes[at + 1], previous = boxes[at - 1];
+		// What the others move by: this row, and the space between two.
+		const room = own.height + (next ? next.top - own.bottom : previous ? own.top - previous.bottom : 0);
+		let scroller: HTMLElement | null = list;
+		while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement;
+		const scrolled = scroller?.scrollTop ?? 0;
+		let y = down.clientY, to = at, frame = 0;
 		row.addClass('is-dragged');
-		let moved = false;
-		const middle = (x: Element | null) => {
-			const b = x?.getBoundingClientRect();
-			return b ? b.top + b.height / 2 : null;
+		list.addClass('is-sorting');
+		const shiftTo = (el: HTMLElement, by: number) => el.setCssProps({ transform: by ? `translateY(${by}px)` : '' });
+		const draw = () => {
+			frame = window.requestAnimationFrame(draw);
+			if (scroller) {
+				const edge = scroller.getBoundingClientRect();
+				if (y > edge.bottom - 24 && y > down.clientY) scroller.scrollTop += 6;
+				else if (y < edge.top + 24 && y < down.clientY) scroller.scrollTop -= 6;
+			}
+			const first = boxes[0] as DOMRect, last = boxes[boxes.length - 1] as DOMRect;
+			// A little past either end, and no further.
+			const by = Math.min(last.bottom - own.bottom + 6, Math.max(first.top - own.top - 6, y - down.clientY + (scroller?.scrollTop ?? 0) - scrolled));
+			const middle = (b: DOMRect) => b.top + b.height / 2;
+			to = at;
+			while (to + 1 < rows.length && own.bottom + by > middle(boxes[to + 1] as DOMRect)) to++;
+			while (to <= at && to > 0 && own.top + by < middle(boxes[to - 1] as DOMRect)) to--;
+			rows.forEach((x, i) => shiftTo(x, i === at ? by : i > at && i <= to ? -room : i < at && i >= to ? room : 0));
 		};
+		draw();
 		const move = (e: PointerEvent) => {
-			const before = middle(row.previousElementSibling), after = middle(row.nextElementSibling);
-			if (before !== null && e.clientY < before) moved = shift(-1) || moved;
-			else if (after !== null && e.clientY > after) moved = shift(1) || moved;
-			if (!grip.hasPointerCapture(e.pointerId)) grip.setPointerCapture(e.pointerId);
+			if (e.pointerId === down.pointerId) y = e.clientY;
 		};
-		const end = () => {
-			row.removeClass('is-dragged');
+		const end = (e: PointerEvent) => {
+			if (e.pointerId !== down.pointerId) return;
+			if (e.type === 'pointerup') {
+				window.cancelAnimationFrame(frame);
+				y = e.clientY;
+				draw();
+			}
+			window.cancelAnimationFrame(frame);
 			grip.removeEventListener('pointermove', move);
 			grip.removeEventListener('pointerup', end);
 			grip.removeEventListener('pointercancel', end);
-			if (moved) done?.();
+			if (e.type !== 'pointerup') {
+				to = at;
+				for (const x of rows) shiftTo(x, 0);
+			}
+			const target = boxes[to] as DOMRect;
+			row.addClass('is-dropping');
+			shiftTo(row, to > at ? target.bottom - own.bottom : target.top - own.top);
+			const rest = () => {
+				window.clearTimeout(timer);
+				settle = () => {};
+				list.removeClass('is-sorting');
+				row.removeClasses(['is-dragged', 'is-dropping']);
+				for (const x of rows) shiftTo(x, 0);
+				let moved = false;
+				for (let i = at; i !== to; i += Math.sign(to - at)) moved = shift(to > at ? 1 : -1) || moved;
+				if (moved) done?.();
+			};
+			const timer = window.setTimeout(rest, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : DROP_MS);
+			settle = rest;
 		};
 		grip.addEventListener('pointermove', move);
 		grip.addEventListener('pointerup', end);

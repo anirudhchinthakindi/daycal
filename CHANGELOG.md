@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2
+
+- Dragging an event feels smoother. It follows the pointer or your finger, an outline shows where it will land, and it settles into place when you let go.
+- Hold an event at the left or right side while dragging, and the calendar moves to other days, weeks or months so you can drop it there. Escape puts it back.
+- On the Mac, clicking an empty spot closes the open event, the same as Escape. It asks first if you have unsaved changes.
+- Going, Maybe and Not going work for invitations with a hidden guest list, and for events that changed since they were loaded. Repeating invitations ask whether you mean this date or all of them.
+- When you reorder calendars, the row follows the pointer and the others slide out of its way.
+- The month name and the small calendar keep up while you scroll through the days.
+
 ## 0.6.1
 
 - `obsidian://open` links in an event's description open the note when they name this vault. If you renamed the vault, list its older names in the settings, under Event notes, and old links work too.

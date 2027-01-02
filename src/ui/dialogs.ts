@@ -55,12 +55,12 @@ const SCOPES: Record<Scope, string> = { this: 'This event', following: 'This and
 /** `about` names the event when it isn't the one on screen, such as when an older change syncs. */
 export const askIn = (app: App, about = ''): Ask => ({
 	scope: (action, choices) =>
-		choose(app, action === 'delete' ? 'Delete repeating event' : 'Change repeating event', about, choices.map((value) => ({ label: SCOPES[value], value }))),
+		choose(app, { delete: 'Delete repeating event', change: 'Change repeating event', reply: 'Reply to repeating event' }[action], about, choices.map((value) => ({ label: SCOPES[value], value }))),
 	notify: (action) =>
 		choose<Send>(
 			app,
 			{ change: 'Email the guests about this change?', delete: 'Email the guests that this is deleted?', invite: 'Email the guests?', reply: 'Email the organizer your reply?' }[action],
-			[about, action === 'invite' ? 'Without an email, new guests may not know they were added.' : ''].filter(Boolean).join('. '),
+			[about, action === 'invite' ? 'Without an email, new guests may not know they were added.' : action === 'reply' ? 'Without an email, an organizer who doesn\'t use Google Calendar won\'t see it.' : ''].filter(Boolean).join('. '),
 			[{ label: 'Send email', value: 'all' }, { label: 'Don\'t send', value: 'none' }],
 		),
 	warn: async (text, yes) => !!(await choose(app, 'Before you continue', [about, text].filter(Boolean).join('. '), [{ label: yes, value: true, style: 'mod-warning' }])),

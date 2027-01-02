@@ -17,8 +17,10 @@ const day = (n: number) => {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 let n = 0;
-const add = (c: string, summary: string, offset: number, from: string, to: string, more: object = {}) =>
-	cal.add(c, { id: `e${++n}`, summary, start: { dateTime: wall(day(offset), from) }, end: { dateTime: wall(day(offset), to) }, ...more });
+const add = (c: string, summary: string, offset: number, from: string, to: string, more: object = {}) => {
+	const timeZone = 'America/New_York';
+	return cal.add(c, { id: `e${++n}`, summary, start: { dateTime: wall(day(offset), from), timeZone }, end: { dateTime: wall(day(offset), to), timeZone }, ...more });
+};
 
 const weekday = (new Date().getDay() + 6) % 7;
 for (const [name, c, dow, from, to] of [

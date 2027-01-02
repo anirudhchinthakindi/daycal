@@ -6,7 +6,7 @@ function placeAt(pane: HTMLElement, x: number): void {
 	pane.setCssProps({ transform: x ? `translateX(${x}px)` : '' });
 }
 
-function settleFrom(pane: HTMLElement, x: number, to = 0): void {
+export function settleFrom(pane: HTMLElement, x: number, to = 0): void {
 	placeAt(pane, x);
 	if (!x) return;
 	if (matchMedia('(prefers-reduced-motion: reduce)').matches) return placeAt(pane, 0);
@@ -27,12 +27,14 @@ export function onPinch(area: HTMLElement, start: () => void, change: (scale: nu
 	let from = 0;
 	let frame = 0;
 	const spread = (t: TouchList) => Math.abs((t[0] as Touch).clientY - (t[1] as Touch).clientY);
+	// Before FullCalendar sees the second finger, because it would forget that it's still timing the first.
+	area.addEventListener('touchstart', (e) => e.touches.length === 2 && endPress(e.touches[0] as Touch), { capture: true, passive: true });
 	area.addEventListener(
 		'touchstart',
 		(e) => {
 			if (e.touches.length !== 2) return;
 			e.preventDefault();
-			endPress(e.touches[0] as Touch);
+			endPress(e.touches[1] as Touch);
 			from = spread(e.touches);
 			active = true;
 			start();
@@ -144,7 +146,8 @@ export function onSwipe(area: HTMLElement, mover: () => Mover): void {
 	let last: Array<{ x: number; t: number }> = [];
 
 	area.addEventListener('pointerdown', (e) => {
-		if (e.pointerType !== 'touch' || !e.isPrimary) return;
+		// An event that was held can be dragged at once.
+		if (e.pointerType !== 'touch' || !e.isPrimary || (e.target as HTMLElement).closest('.fc-event-selected')) return;
 		id = e.pointerId;
 		startX = e.clientX;
 		startY = e.clientY;

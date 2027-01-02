@@ -297,7 +297,7 @@ if (!phone) {
   await check('calendars can be reordered by dragging and with the arrow keys, and the order is kept', async () => {
     const names = () => page.locator('.daycal-calendar-name').allInnerTexts(); const x = await names();
     const g = page.locator('.daycal-calendar .daycal-grip'); const from = await g.nth(0).boundingBox(), to = await g.nth(2).boundingBox();
-    await page.mouse.move(from.x + 5, from.y + 5); await page.mouse.down(); await page.mouse.move(to.x + 5, to.y + to.height, { steps: 12 }); await page.mouse.up(); await sleep(300);
+    await page.mouse.move(from.x + 5, from.y + 5); await page.mouse.down(); await page.mouse.move(to.x + 5, to.y + 5, { steps: 12 }); await page.mouse.up(); await sleep(300);
     is(await names(), [x[1], x[2], x[0], ...x.slice(3)], 'dragged');
     await g.nth(2).focus(); await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); is(await names(), x, 'keys');
     await g.nth(0).focus(); await page.keyboard.press('ArrowDown'); await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.build()); await sleep(300); is(await names(), [x[1], x[0], ...x.slice(2)], 'kept');

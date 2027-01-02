@@ -1,7 +1,7 @@
 {
 	"id": "daycal",
 	"name": "DayCal",
-	"version": "0.6.1",
+	"version": "0.6.2",
 	"minAppVersion": "1.11.4",
 	"description": "View, search and edit your Google Calendar events on desktop and mobile, and make notes from them.",
 	"author": "ani",

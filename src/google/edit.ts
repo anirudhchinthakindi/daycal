@@ -32,7 +32,7 @@ export interface Change {
 
 /** The questions a change can raise. Each answer of null means cancel. */
 export interface Ask {
-	scope(action: 'change' | 'delete', choices: Scope[]): Promise<Scope | null>;
+	scope(action: 'change' | 'delete' | 'reply', choices: Scope[]): Promise<Scope | null>;
 	notify(action: 'change' | 'delete' | 'invite' | 'reply'): Promise<Send | null>;
 	warn(text: string, yes: string): Promise<boolean>;
 	conflict(mine: CalEvent, theirs: CalEvent): Promise<'mine' | 'theirs' | null>;
@@ -83,6 +83,7 @@ interface Copying {
 const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const isGone = (e: unknown) => e instanceof GoogleError && (e.status === 404 || e.status === 410);
 const otherGuests = (e: GoogleEvent) => (e.attendees ?? []).some((a) => !a.self && !a.resource);
+const ownReply = (e: GoogleEvent) => e.attendees?.find((a) => a.self)?.responseStatus;
 const nullless = (b: Body): Body => Object.fromEntries(Object.entries(b).filter(([, v]) => v !== null).map(([k, v]) => [k, v && typeof v === 'object' && !Array.isArray(v) ? nullless(v as Body) : v]));
 
 /** Fields that make up the same event in a new series. */
@@ -165,6 +166,16 @@ export class Editor {
 
 	async change(shown: CalEvent, change: Change, ask: Ask): Promise<Done> {
 		const { calendarId } = shown;
+		if (change.reply) {
+			const { reply, ...others } = change;
+			const first = await this.respond(shown, reply, ask);
+			if (!Object.keys(others).length) return first;
+			const second = await this.change(first.event ?? shown, others, ask);
+			return { ...second, undo: async () => {
+				await second.undo?.();
+				await first.undo?.();
+			} };
+		}
 		const now = await this.fresh(shown, change, ask);
 		const { calendarId: to, ...rest } = change;
 		const edits = Object.keys(rest).length > 0;
@@ -173,12 +184,12 @@ export class Editor {
 		const series = now.recurringEventId ? await this.google.get(calendarId, now.recurringEventId) : null;
 		let scope: Scope = 'this';
 		if (series && edits) {
-			scope = await this.answer(ask.scope('change', change.recurrence ? ['following', 'all'] : change.reply ? ['this', 'all'] : ['this', 'following', 'all']));
+			scope = await this.answer(ask.scope('change', change.recurrence ? ['following', 'all'] : ['this', 'following', 'all']));
 			if (scope === 'following' && isFirst(series, now)) scope = 'all';
 		}
 		if (moves && (series ?? now).recurrence && !(await ask.warn('Only the whole series can move. Every date of this event will move to the other calendar.', 'Move every date'))) throw new Cancelled();
 		const invites = !!change.guests?.add.length;
-		const send = otherGuests(now) || invites ? await this.answer(ask.notify(invites ? 'invite' : change.reply ? 'reply' : 'change')) : 'none';
+		const send = otherGuests(now) || invites ? await this.answer(ask.notify(invites ? 'invite' : 'change')) : 'none';
 
 		let done: Done = { text: '' };
 		if (edits) {
@@ -200,6 +211,56 @@ export class Editor {
 		} catch (e) {
 			if (!edits) throw e;
 			throw new Error(`Your other changes were saved, but the event is still in its old calendar. ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+		}
+	}
+
+	/** Answers an invitation. Only the person's own answer is sent, so it works for a guest who can't see or change the rest. */
+	private async respond(shown: CalEvent, reply: Reply, ask: Ask): Promise<Done> {
+		const { calendarId } = shown;
+		const now = await this.current(shown);
+		const { fixed } = this.local(calendarId, now);
+		if (isICloud(calendarId) && fixed) throw new Error(fixed);
+		const scope = now.recurringEventId ? await this.answer(ask.scope('reply', ['this', 'all'])) : 'this';
+		const send = otherGuests(now) || now.attendeesOmitted ? await this.answer(ask.notify('reply')) : 'none';
+		const series = now.recurringEventId;
+		const alter: Alter = (e) => (isSame(e, shown) || (scope === 'all' && e.calendarId === calendarId && e.seriesId === series) ? { ...e, reply } : e);
+		return this.run(alter, [], async () => {
+			const first = scope === 'all' ? await this.google.get(calendarId, series as string) : now;
+			// Dates that were changed on their own have their own answer.
+			const dates = scope === 'all' ? (await this.google.exceptions(calendarId, first)).filter((e) => e.status !== 'cancelled' && ownReply(e) && ownReply(e) !== reply) : [];
+			const saved = await this.say(calendarId, first, reply, send);
+			for (const e of dates) await this.say(calendarId, e, reply, 'none');
+			return {
+				done: { text: `You replied ${{ accepted: 'Going', tentative: 'Maybe', declined: 'Not going' }[reply]}.`, event: { ...shown, reply, ...(scope === 'this' ? { etag: saved.etag } : {}) } },
+				keep: [scope === 'this' ? (e) => (isSame(e, shown) ? { ...e, reply, etag: saved.etag } : e) : alter, []],
+				undo: async () => {
+					for (const e of [first, ...dates]) {
+						const there = await this.google.get(calendarId, e.id);
+						if (there.status === 'cancelled' || ownReply(there) !== reply) throw new Error(CHANGED_SINCE);
+						await this.say(calendarId, there, ownReply(e) ?? 'needsAction', e === first ? send : 'none');
+					}
+				},
+			};
+		});
+	}
+
+	private async say(calendarId: string, event: GoogleEvent, responseStatus: string, send: Send): Promise<GoogleEvent> {
+		for (let base = event, tries = 0; ; tries++) {
+			const me = base.attendees?.find((p) => p.self);
+			if (!me) throw new Error('This calendar isn\'t on the guest list anymore, so there is nothing to answer.');
+			const mine = { ...me, responseStatus };
+			// Google takes one guest's answer by itself when it's told that the others were left out.
+			const body = base.organizer?.self && !base.attendeesOmitted ? { attendees: (base.attendees ?? []).map((p) => (p === me ? mine : p)) } : { attendeesOmitted: true, attendees: [mine] };
+			try {
+				return await this.google.patch(calendarId, base.id, body, base.etag, send);
+			} catch (e) {
+				if (!(e instanceof GoogleError) || e.status !== 412 || tries > 3) throw e;
+				// Someone else's change doesn't touch this answer, so there is nothing to ask.
+				base = await this.google.get(calendarId, base.id);
+				if (base.status === 'cancelled') throw new Error('This event was deleted somewhere else, so it can\'t be changed.', { cause: e });
+				// The answer that seemed lost had arrived.
+				if (ownReply(base) === responseStatus) return base;
+			}
 		}
 	}
 
@@ -561,6 +622,15 @@ export class Editor {
 
 	/** The event as Google has it now. Asks first if it no longer matches what was on screen. */
 	private async fresh(shown: CalEvent, change: Change, ask: Ask): Promise<GoogleEvent> {
+		const now = await this.current(shown);
+		const mine = { ...shown, ...preview(change, shown) };
+		const there = this.local(shown.calendarId, now);
+		// If Google already has what was wanted, an earlier try of this change got through.
+		if (now.etag !== shown.etag && !sameAsShown(shown, there) && !sameAsShown(mine, there)) await this.settle(mine, now, shown.calendarId, ask);
+		return now;
+	}
+
+	private async current(shown: CalEvent): Promise<GoogleEvent> {
 		let now: GoogleEvent | null = null;
 		try {
 			now = await this.google.get(shown.calendarId, shown.id);
@@ -571,10 +641,6 @@ export class Editor {
 			this.after();
 			throw new Error('This event was deleted somewhere else, so it can\'t be changed.');
 		}
-		const mine = { ...shown, ...preview(change, shown) };
-		const there = this.local(shown.calendarId, now);
-		// If Google already has what was wanted, an earlier try of this change got through.
-		if (now.etag !== shown.etag && !sameAsShown(shown, there) && !sameAsShown(mine, there)) await this.settle(mine, now, shown.calendarId, ask);
 		return now;
 	}
 
@@ -646,7 +712,7 @@ export class Editor {
 
 	private body(base: GoogleEvent, c: Change, zone: string): Body {
 		const people = base.attendees ?? [];
-		if ((c.guests || c.reply) && base.attendeesOmitted) throw new Error('Google didn\'t send the full guest list, so guests can\'t be changed here.');
+		if (c.guests && base.attendeesOmitted) throw new Error('Google didn\'t send the full guest list, so guests can\'t be changed here.');
 		const gone = new Set(c.guests?.remove ?? []);
 		const has = new Set(people.map((p) => p.email?.toLowerCase()));
 		const optional = c.guests?.optional ?? {};
@@ -655,10 +721,10 @@ export class Editor {
 			...c.fields,
 			...(c.when ? times(c.when, zone) : {}),
 			...(c.recurrence ? { recurrence: fitUntil(c.recurrence, c.when?.allDay ?? !!base.start?.date) } : switched && base.recurrence ? { recurrence: fitUntil(base.recurrence, !!c.when?.allDay) } : {}),
-			...(c.guests || c.reply
+			...(c.guests
 				? {
 						attendees: [
-							...people.filter((p) => !gone.has(p.email ?? '')).map((p) => ({ ...p, ...(c.reply && p.self ? { responseStatus: c.reply } : {}), ...(p.email && p.email in optional ? { optional: optional[p.email] } : {}) })),
+							...people.filter((p) => !gone.has(p.email ?? '')).map((p) => ({ ...p, ...(p.email && p.email in optional ? { optional: optional[p.email] } : {}) })),
 							...(c.guests?.add ?? []).filter((email) => !has.has(email.toLowerCase())).map((email) => ({ email, ...(optional[email] ? { optional: true } : {}) })),
 						],
 					}

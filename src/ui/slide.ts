@@ -11,6 +11,8 @@ export interface Slides {
 	shift(by: number): void;
 	/** Measures again after the width has been changed. */
 	resized(): void;
+	/** Other days are on screen now, without having been drawn again. */
+	passed(): void;
 }
 
 /**
@@ -20,6 +22,8 @@ export interface Slides {
 export class Slider {
 	/** Pixels from the first drawn day to the left edge of the screen. */
 	private x = 0;
+	/** Days that went by since the last time they were drawn, while sliding by hand. */
+	passed = 0;
 	private day = 0;
 	private days = 1;
 	private spare = 0;
@@ -50,7 +54,7 @@ export class Slider {
 		return this.spare > 0;
 	}
 	private hours = 0;
-	private get rest(): number {
+	private get home(): number {
 		return this.spare * this.day;
 	}
 
@@ -69,7 +73,7 @@ export class Slider {
 		// Turning a page in the month or agenda leaves one behind, and it would make every slide lag.
 		this.grid.removeClass('is-settling');
 		if (!size) {
-			this.spare = this.x = 0;
+			this.spare = this.x = this.passed = 0;
 			for (const name of ['width', 'transform']) this.grid.style.removeProperty(name);
 			this.slides.resized();
 			return;
@@ -91,7 +95,7 @@ export class Slider {
 			// FullCalendar keeps room for a scrollbar on the right, where the system shows them.
 			spent = grid.right - last.right;
 		}
-		this.place(this.rest);
+		this.place(this.home);
 	}
 
 	/** Call after the grid was redrawn. */
@@ -101,7 +105,7 @@ export class Slider {
 	}
 
 	private place(x: number): void {
-		this.x = Math.min(Math.max(x, 0), 2 * this.rest);
+		this.x = Math.min(Math.max(x, 0), 2 * this.home);
 		if (!this.fixed) {
 			this.fixed = Array.from(this.grid.querySelectorAll<HTMLElement>('.fc-timegrid-axis, .fc-timegrid-slot-label'));
 			const from = this.grid.getBoundingClientRect().left + this.hours;
@@ -118,6 +122,7 @@ export class Slider {
 	/** Redraws around another day without anything appearing to move. */
 	private shift(by: number): void {
 		if (!by) return;
+		if (this.passed) this.passed -= by;
 		this.slides.shift(by);
 		this.fixed = null;
 		this.place(this.x - by * this.day);
@@ -127,10 +132,11 @@ export class Slider {
 	private glide(day: number, speed = 0): void {
 		this.stop();
 		this.axis = '';
+		this.pass(0);
 		this.shift(day - this.spare);
-		const from = this.x - this.rest;
+		const from = this.x - this.home;
 		if (!from) return;
-		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return this.place(this.rest);
+		if (matchMedia('(prefers-reduced-motion: reduce)').matches) return this.place(this.home);
 		const push = speed + PULL * from;
 		const start = performance.now();
 		const step = (now: number) => {
@@ -138,9 +144,9 @@ export class Slider {
 			const left = (from + push * t) * Math.exp(-PULL * t);
 			if (Math.abs(left) < 0.5 && t > 0.1) {
 				this.frame = 0;
-				return this.place(this.rest);
+				return this.place(this.home);
 			}
-			this.place(this.rest + left);
+			this.place(this.home + left);
 			this.frame = window.requestAnimationFrame(step);
 		};
 		this.frame = window.requestAnimationFrame(step);
@@ -163,7 +169,7 @@ export class Slider {
 		else if (this.axis === 'x' && Math.abs(dy) > 3 * Math.abs(dx) + 2) this.axis = 'y';
 		window.clearTimeout(this.pause);
 		this.pause = window.setTimeout(() => {
-			const slid = this.x !== this.rest && !this.frame;
+			const slid = this.x !== this.home && !this.frame;
 			this.axis = '';
 			if (!slid) return;
 			const at = this.x / this.day;
@@ -172,18 +178,50 @@ export class Slider {
 		}, PAUSE_MS);
 		if (this.axis === 'y') return;
 		e.preventDefault();
-		// An event being dragged has measured where the days are.
-		if (this.grid.querySelector('.fc-event-dragging, .fc-event-resizing, .fc-event-mirror')) return;
+		// An event being resized has measured where the days are.
+		if (this.grid.querySelector('.fc-event-resizing, .fc-event-mirror')) return;
+		this.push(dx);
+	}
+
+	/** Slides by some pixels and stays there, until `rest` or a pause in scrolling brings a day to the edge. */
+	push(dx: number): void {
+		if (!this.on) return;
 		window.cancelAnimationFrame(this.frame);
 		this.frame = 0;
 		let to = this.x + dx;
 		const room = (this.spare - 1) * this.day;
-		if (Math.abs(to - this.rest) > room) {
+		if (Math.abs(to - this.home) > room) {
 			const before = this.x;
 			this.shift(Math.round(this.x / this.day) - this.spare);
 			to += this.x - before;
 		}
 		this.place(to);
+		this.pass(Math.round(this.x / this.day) - this.spare);
+	}
+	private pass(days: number): void {
+		if (days === this.passed) return;
+		this.passed = days;
+		this.slides.passed();
+	}
+
+	/** Puts the first day at the edge at once. */
+	reset(): void {
+		if (!this.on) return;
+		this.stop();
+		this.passed = 0;
+		this.place(this.home);
+	}
+
+	/** Comes to rest on whole days after `push`: the next ones in that direction, or the nearest with 0. */
+	rest(direction: number): void {
+		if (!this.on || this.frame || this.x === this.home) return;
+		const at = this.x / this.day;
+		this.glide(direction > 0 ? Math.ceil(at - 0.05) : direction < 0 ? Math.floor(at + 0.05) : Math.round(at));
+	}
+
+	/** Where the days begin on screen, right of the hours. */
+	get edge(): number {
+		return this.pane.getBoundingClientRect().left + (this.on ? this.hours : 0);
 	}
 
 	/** A finger on the days. Pages move at most one at a time when one day fills the screen. */

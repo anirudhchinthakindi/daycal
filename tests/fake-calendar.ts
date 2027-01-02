@@ -220,7 +220,17 @@ export class FakeCalendar {
 			else this.events.set(calendar, this.list(calendar).filter((e) => e.recurringEventId !== id).map((e) => (e.id === id ? { ...e, status: 'cancelled' } : e)));
 			return { status: 204, text: '' };
 		}
-		const saved = this.change(calendar, id, this.meet(url, body as Raw));
+		// One guest's own answer, as Google documents for attendeesOmitted. The others stay as they are.
+		const { attendeesOmitted, ...sent } = body as Raw;
+		if (attendeesOmitted) {
+			const mine = sent.attendees ?? [];
+			if (mine.length !== 1 || !(old.attendees ?? []).some((p) => p.email === mine[0]?.email && p.self)) return error(400, 'only the own answer can be sent alone');
+			sent.attendees = (old.attendees ?? []).map((p) => (p.self ? { ...p, ...mine[0] } : p));
+		} else if (sent.attendees && old.attendeesOmitted) return error(400, 'guests left out of the list would be removed');
+		// A guest can answer, and change what is theirs alone.
+		if (!old.organizer?.self && !old.guestsCanModify && Object.keys(sent).some((k) => !['attendees', 'reminders', 'colorId', 'transparency', 'visibility', 'extendedProperties'].includes(k))) return error(403, 'forbiddenForNonOrganizer');
+		if (!old.organizer?.self && !old.guestsCanModify && sent.attendees && !attendeesOmitted) return error(403, 'forbiddenForNonOrganizer');
+		const saved = this.change(calendar, id, this.meet(url, sent as Raw));
 		return typeof saved === 'string' ? error(400, saved) : ok(saved);
 	}
 

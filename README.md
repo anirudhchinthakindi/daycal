@@ -9,7 +9,7 @@ What it needs, and what it connects to:
 - A Google account, and a free Google sign-in that you create for yourself (steps below). iCloud calendars are optional and need an Apple account.
 - Network access to Google (`accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`), and to iCloud's calendar server if you connect it. Nothing is sent anywhere else, and there is no analytics.
 
-Version 0.6.1 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
+Version 0.6.2 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -61,7 +61,13 @@ On both:
 
 ## Editing events
 
-Create an event with the + button, by dragging across or double-clicking an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a change, a message with an Undo button stays up for 8 seconds. `⌘Z` takes back the last change too, and pressing it again goes further back, up to 50 changes since Obsidian was opened. It also brings back a deleted event. `⇧⌘Z` makes the change again. If someone else has changed the same event since, DayCal leaves it alone and says so.
+Create an event with the + button, by dragging across or double-clicking an empty time on the Mac, or by holding an empty time on the iPhone. Drag the top or bottom edge of an event to change when it starts or ends.
+
+Drag an event to move it. It stays under the pointer or your finger, and an outline shows where it will land. To put it on a day that isn't on screen, hold it at the left or right side. The days slide past until you move it away from the side, and a month turns to the next one. Drag it to the all-day row to drop its time, or out of there to give it one. Press Escape, or let go above the calendar, to put it back. Times snap to 15 minutes.
+
+On the Mac, clicking an empty spot closes the open event, the same as Escape. If you've typed something, DayCal asks before dropping it.
+
+After a change, a message with an Undo button stays up for 8 seconds. `⌘Z` takes back the last change too, and pressing it again goes further back, up to 50 changes since Obsidian was opened. It also brings back a deleted event. `⇧⌘Z` makes the change again. If someone else has changed the same event since, DayCal leaves it alone and says so.
 
 To change an event, open it and click the part you want to change, such as the title, the time or a line of the description. The form opens there, ready to type. The + buttons under the details add what the event doesn't have yet.
 
@@ -75,6 +81,8 @@ The form has these fields:
 - Location, guests and reminders. A guest can be marked optional.
 - Color, busy or free, and who can see it. iCloud events have no color of their own.
 - A booking page link, if you saved one in the settings
+
+An event you're invited to has Going, Maybe and Not going buttons. A repeating one asks whether you mean this date or all of them. The reply works even when the organizer hides the guest list. An event in a calendar you can only view has no buttons, because Google doesn't let you answer from there.
 
 On the Mac, right-click an event for its colors, your reply, and Cut, Copy and Duplicate.
 
@@ -294,7 +302,7 @@ npm run lint    # Obsidian's own rules for plugins
 npm test        # bundle main.js, then run the tests against a fake Google and iCloud
 ```
 
-The tests never contact Google or Apple. There are 197. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
+The tests never contact Google or Apple. There are 200. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
 
 Pushing a new version number in `manifest.json` to main drafts a GitHub release with the three install files attached. I publish the draft by hand. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
@@ -307,7 +315,7 @@ OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs             # editing, Mac si
 OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs phone       # editing, iPhone size
 ```
 
-The others are `tools` (the command menu, settings and changing several events), `hold`, `offline`, `extras` (reminders, tasks and booking pages), `icloud` and `outside` (the menu bar and the agenda note).
+The others are `tools` (the command menu, settings and changing several events), `hold`, `move` (dragging events to other days, clicking beside them and replying), `offline`, `extras` (reminders, tasks and booking pages), `icloud` and `outside` (the menu bar and the agenda note).
 
 Phone mode only imitates an iPhone. Touch behavior still has to be checked on a real one.
 
@@ -332,7 +340,8 @@ Phone mode only imitates an iPhone. Touch behavior still has to be checked on a 
 | `src/ui/commands.ts`, `src/ui/upcoming.ts`, `src/ui/availability.ts` | The command menu, one calendar's events, and sharing open times |
 | `src/ui/form.ts`, `src/ui/checklist.ts` | The event form and the checklist editor |
 | `src/ui/panel.ts`, `src/ui/dialogs.ts`, `src/ui/sheets.ts` | The event panel, questions, and the iPhone's sheets |
-| `src/ui/slide.ts`, `src/ui/swipe.ts`, `src/ui/hold.ts` | Sliding the days, touch gestures and the hold menu |
+| `src/ui/move.ts`, `src/ui/slide.ts` | Dragging events, and sliding through the days |
+| `src/ui/swipe.ts`, `src/ui/hold.ts` | Touch gestures and the hold menu |
 | `src/local.ts` | Reads the values from `local.json` at build time |
 
 ## Credits
