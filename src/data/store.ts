@@ -9,6 +9,8 @@ const PREFIX = 'daycal:';
 /** iPhone allows a page about 5 MB in all. Month data beyond this many characters is dropped, oldest use first. */
 const MAX_SAVED = 1_500_000;
 const MARGIN_DAYS = 7;
+/** For this long after a change, a list from Google or iCloud may still leave it out. */
+const SETTLE_MS = 15_000;
 
 type Month = Record<string, CalEvent[]>;
 interface Index {
@@ -21,6 +23,8 @@ export type Alter = (e: CalEvent) => CalEvent | null;
 interface Preview {
 	alter: Alter;
 	add: CalEvent[];
+	/** Shown the moment the person acts, before the change has had its turn. */
+	early?: boolean;
 }
 
 export type Problem = { kind: 'offline' | 'signin' | 'some' | 'error'; text: string };
@@ -39,6 +43,8 @@ export class EventStore {
 	private generation = 0;
 	/** Changes shown before Google has answered. */
 	private previews = new Set<Preview>();
+	/** Events that were just changed: the versions they replaced, and how they are now. Null when they are gone. */
+	private fresh = new Map<string, { old: Set<string>; now: CalEvent | null; at: number }>();
 	/** Answers to requests made before the last change are old news. */
 	private floor = 0;
 
@@ -120,19 +126,24 @@ export class EventStore {
 		return this.previewed([...out.values()]).filter((e) => !hidden.has(e.calendarId) && overlaps(e, from, to));
 	}
 
-	private previewed(events: CalEvent[]): CalEvent[] {
+	private previewed(events: CalEvent[], sure = false): CalEvent[] {
 		if (!this.previews.size) return events;
-		for (const p of this.previews) events = [...events.flatMap((e) => p.alter(e) ?? []), ...p.add];
+		// The early ones are the newest, whatever order the changes are made in.
+		for (const early of sure ? [undefined] : [undefined, true]) for (const p of this.previews) if (p.early === early) events = [...events.flatMap((e) => p.alter(e) ?? []), ...p.add];
 		// An event being sent is both in the waiting list and in the change under way.
 		return [...new Map(events.map((e) => [`${e.calendarId}/${e.id}`, e])).values()];
 	}
 
 	/** Shows a change at once. Afterwards it is either kept, with what Google saved, or taken back. */
-	preview(alter: Alter, add: CalEvent[] = []): { keep: (alter?: Alter, add?: CalEvent[]) => void; drop: () => void } {
-		const p: Preview = { alter, add };
+	preview(alter: Alter, add: CalEvent[] = [], early?: true): { keep: (alter?: Alter, add?: CalEvent[]) => void; drop: () => void } {
+		const p: Preview = { alter, add, early };
 		this.previews.add(p);
 		this.onChange();
 		const end = () => this.previews.delete(p);
+		const note = (key: string, now: CalEvent | null, old?: CalEvent) => {
+			const before = this.fresh.get(key)?.old ?? [];
+			this.fresh.set(key, { old: new Set([...before, ...(old?.etag ? [old.etag] : [])]), now, at: Date.now() });
+		};
 		return {
 			keep: (alter = p.alter, add = p.add) => {
 				if (!end()) return;
@@ -154,11 +165,16 @@ export class EventStore {
 							const now = alter(e);
 							if (now === e) return true;
 							changed.add(key);
+							const name = keyOf(e);
+							if (!now || keyOf(now) !== name) note(name, null, e);
+							// Without a new version, only the shape on screen is a guess, and the next list has the real one.
+							else if (now.etag && now.etag !== e.etag) note(name, now, e);
 							if (now) moved.push(now);
 							return false;
 						});
 				}
 				for (const e of [...moved, ...add]) put(e);
+				for (const e of add) note(keyOf(e), e);
 				this.persist([...changed]);
 				this.onChange();
 			},
@@ -190,12 +206,12 @@ export class EventStore {
 		return this.calendars.filter((c) => !this.lockedCalendar(c.id));
 	}
 
-	/** Everything saved on this device, hidden calendars included, for search. */
-	all(): CalEvent[] {
+	/** Everything saved on this device, hidden calendars included. With `sure`, without the changes that haven't had their turn. */
+	all(sure = false): CalEvent[] {
 		const out = new Map<string, CalEvent>();
 		for (const key of new Set([...Object.keys(this.index.months), ...this.months.keys()]))
 			for (const [id, events] of Object.entries(this.month(key))) for (const e of events) out.set(`${id}/${e.id}`, e);
-		return this.previewed([...out.values()]);
+		return this.previewed([...out.values()], sure);
 	}
 
 	/** Fetches the months around a range for every shown calendar. What was saved stays visible meanwhile. */
@@ -217,7 +233,7 @@ export class EventStore {
 			const shown = calendars.filter((c) => !hidden.has(c.id));
 			await mapLimit(shown, 6, async (c) => {
 				try {
-					const events = await this.google.events(c.id, start, end);
+					const events = this.settled(c.id, await this.google.events(c.id, start, end));
 					if (generation !== this.generation) return;
 					for (const key of keys) {
 						const slot = `${key}/${c.id}`;
@@ -248,6 +264,21 @@ export class EventStore {
 			this.loading--;
 			if (generation === this.generation) this.onChange();
 		}
+	}
+
+	/** A list as it will be once it has caught up with the changes made here. */
+	private settled(calendarId: string, events: CalEvent[]): CalEvent[] {
+		for (const [key, f] of this.fresh) if (Date.now() - f.at > SETTLE_MS) this.fresh.delete(key);
+		if (!this.fresh.size) return events;
+		const seen = new Set(events.map(keyOf));
+		const added = [...this.fresh.values()].flatMap(({ now }) => (now?.calendarId === calendarId && !seen.has(keyOf(now)) ? [now] : []));
+		return [
+			...events.flatMap((e) => {
+				const f = this.fresh.get(keyOf(e));
+				return f && e.etag && f.old.has(e.etag) ? (f.now ?? []) : [e];
+			}),
+			...added,
+		];
 	}
 
 	private save(key: string, value: unknown): boolean {
@@ -289,6 +320,7 @@ export class EventStore {
 		this.months.clear();
 		this.applied.clear();
 		this.previews.clear();
+		this.fresh.clear();
 		this.calendars = [];
 		this.index = { months: {}, updatedAt: 0 };
 		this.problem = null;
@@ -296,6 +328,7 @@ export class EventStore {
 	}
 }
 
+const keyOf = (e: CalEvent) => `${e.calendarId}/${e.id}`;
 const whyNot = (e: unknown) => (e instanceof Error && !/net::|network|offline/i.test(e.message) ? e.message : '');
 
 /** Plain words for what went wrong. */

@@ -8,7 +8,7 @@ const act = async (name) => { const b = menu.getByRole('menuitem', { name, exact
 const press = async (x, y) => (phone ? touch([[x, y]], { hold: 650 }) : page.mouse.click(x, y, { button: 'right' }));
 const hold = async (title) => { const b = await grid(title).boundingBox(); await press(b.x + 40, b.y + Math.min(12, b.height / 2)); await menu.waitFor(); await sleep(450); };
 const at = async (time) => [(await page.locator('.daycal-pane').boundingBox()).x + (phone ? 200 : 300), (await laneTop(time)) + 5];
-const clear = () => p(() => document.querySelectorAll('.notice').forEach((n) => n.remove()));
+const clear = () => p(() => document.querySelectorAll('.notice, .daycal-toast').forEach((n) => n.remove()));
 await theme(page, false);
 await a.open(); await a.signIn();
 if (!phone) await page.locator('[data-view=timeGridDay]').click();
@@ -26,7 +26,7 @@ await check('the menu sits above the event, which lights up, and nothing opens o
 await check('Duplicate makes one more with the same details, and Undo removes it', async () => {
   await scrollTo('06:00'); await hold('Darkroom session'); await act('Duplicate'); await settle();
   const two = await saved('Darkroom session'); is(two.length, 2); is(two[0].description, two[1].description); is(hours(two[0]), hours(two[1]));
-  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click(); await settle(); await one('Darkroom session'); await clear();
+  await page.locator('.notice, .daycal-toast').getByRole('button', { name: 'Undo' }).last().click(); await settle(); await one('Darkroom session'); await clear();
 });
 await check('Copy, then Paste on an empty time, and the first event stays', async () => {
   await scrollTo('04:00'); await hold('Darkroom session'); await act('Copy'); await sleep(200); await clear();
@@ -46,7 +46,7 @@ await check('Delete asks first', async () => {
 });
 await check('a copy of an event with guests invites nobody, and a view-only event can only be copied', async () => {
   const m = await mail(); await scrollTo('18:00'); await hold('Group project'); await act('Duplicate'); await settle();
-  const two = await saved('Group project'); is([two.length, two.filter((e) => e.attendees?.length).length, await mail()], [2, 1, m]); is(await page.locator('.notice', { hasText: 'without its guests' }).count(), 1, await page.locator('.notice').allInnerTexts()); await clear();
+  const two = await saved('Group project'); is([two.length, two.filter((e) => e.attendees?.length).length, await mail()], [2, 1, m]); is(await page.locator('.notice, .daycal-toast', { hasText: 'without its guests' }).count(), 1, await page.locator('.notice').allInnerTexts()); await clear();
   if (phone) await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.show('threeDay'));
   if (!phone) await sleep(300); const b = await page.locator('.fc-event', { hasText: 'Winter break' }).first().boundingBox(); await press(Math.max(b.x, phone ? 60 : 640) + 30, b.y + b.height / 2); await menu.waitFor(); is(await names(), ['Copy', 'Duplicate']); await sleep(450); await act('Copy'); await clear();
   await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.show('timeGridDay')); await sleep(600);

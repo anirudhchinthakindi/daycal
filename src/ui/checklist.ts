@@ -47,6 +47,15 @@ export function dragRow(grip: HTMLElement, row: HTMLElement, shift: (by: 1 | -1)
 	});
 }
 
+/** The rows as they were at one moment, and where the cursor was. */
+interface Moment {
+	rows: Array<{ text: string; done?: boolean }>;
+	row: number;
+	caret: number;
+}
+/** Typing with shorter pauses than this is undone in one go. */
+const TYPING_MS = 800;
+
 const ITEM = /^\s*[-*]\s+\[([ xX])\]\s?/;
 
 /** A description as plain text mixed with checkboxes. Its value is ordinary text with `- [ ] item` lines. */
@@ -54,6 +63,11 @@ export class ChecklistEditor {
 	readonly el = createDiv({ cls: 'daycal-editor' });
 	private rows: Row[] = [];
 	private last: Row | null = null;
+	/** The browser's own undo loses track when rows are split and joined, so this keeps its own. */
+	private now: Moment;
+	private past: Moment[] = [];
+	private next: Moment[] = [];
+	private typed: { row: Row; at: number } | null = null;
 
 	constructor(value: string, private changed: () => void) {
 		let plain: string[] | null = null;
@@ -71,6 +85,46 @@ export class ChecklistEditor {
 			this.add(line.slice(item[0].length), /x/i.test(item[1] as string));
 		}
 		flush();
+		this.now = this.moment();
+		this.el.addEventListener('keydown', (e) => {
+			const key = e.key.toLowerCase();
+			if (!(e.metaKey || e.ctrlKey) || e.altKey || (key !== 'z' && !(key === 'y' && e.ctrlKey))) return;
+			e.preventDefault();
+			if (key === 'y' || e.shiftKey) this.go(this.next, this.past);
+			else this.go(this.past, this.next);
+		});
+	}
+
+	private moment(): Moment {
+		const row = this.last ? this.rows.indexOf(this.last) : -1;
+		return { rows: this.rows.map((r) => ({ text: r.text.value, done: r.box?.checked })), row, caret: this.rows[row]?.text.selectionStart ?? 0 };
+	}
+
+	/** Remembers what was there before a change. `typing` is the row that is typed in. */
+	private edited(typing?: Row): void {
+		const at = Date.now();
+		const more = !!typing && this.typed?.row === typing && at - this.typed.at < TYPING_MS;
+		if (!more) this.past.push(this.now);
+		this.typed = typing ? { row: typing, at } : null;
+		this.next = [];
+		this.now = this.moment();
+		this.changed();
+	}
+
+	/** One step back or forward. */
+	private go(from: Moment[], to: Moment[]): void {
+		const moment = from.pop();
+		if (!moment) return;
+		to.push(this.now);
+		this.now = moment;
+		this.typed = null;
+		for (const r of this.rows) r.el.remove();
+		this.rows = [];
+		for (const { text, done } of moment.rows) this.add(text, done);
+		const row = this.rows[moment.row] ?? this.rows[this.rows.length - 1];
+		row?.text.focus();
+		row?.text.setSelectionRange(moment.caret, moment.caret);
+		this.changed();
 	}
 
 	get value(): string {
@@ -91,7 +145,7 @@ export class ChecklistEditor {
 			dragRow(grip, row.el, (by) => this.shift(row, by));
 			row.box = el.createEl('input', { type: 'checkbox', attr: { 'aria-label': 'Done' } });
 			row.box.checked = done;
-			row.box.addEventListener('change', this.changed);
+			row.box.addEventListener('change', () => this.edited());
 		}
 		el.append(row.text);
 		row.text.value = value;
@@ -105,7 +159,7 @@ export class ChecklistEditor {
 			// A pasted list becomes items.
 			if (row.box && row.text.value.includes('\n')) this.split(row);
 			grow(row.text);
-			this.changed();
+			this.edited(row);
 		});
 		row.text.addEventListener('keydown', (e) => this.key(e, row));
 		const next = this.rows[at];
@@ -122,7 +176,7 @@ export class ChecklistEditor {
 		row.el.remove();
 		if (!this.rows.length) this.add('');
 		(this.rows[Math.max(0, i - 1)] as Row).text.focus();
-		this.changed();
+		this.edited();
 	}
 
 	private split(row: Row): void {
@@ -148,7 +202,7 @@ export class ChecklistEditor {
 			grow(text);
 			next.text.focus();
 			next.text.setSelectionRange(0, 0);
-			this.changed();
+			this.edited();
 		} else if (row.box && e.key === 'Backspace' && !text.selectionStart && !text.selectionEnd) {
 			e.preventDefault();
 			this.turn(row, false);
@@ -164,7 +218,7 @@ export class ChecklistEditor {
 		if (by < 0) other.el.before(row.el);
 		else other.el.after(row.el);
 		row.text.focus();
-		this.changed();
+		this.edited();
 		return true;
 	}
 
@@ -188,7 +242,7 @@ export class ChecklistEditor {
 		const only = this.rows.length === 1 && this.rows[0];
 		if (only && !only.box && !only.text.value) this.turn(only, true);
 		else this.add('', false).text.focus();
-		this.changed();
+		this.edited();
 	}
 
 	private turn(row: Row, list: boolean): void {
@@ -227,7 +281,7 @@ export class ChecklistEditor {
 			focus.text.setSelectionRange(caret, caret);
 		}
 		focus.text.focus();
-		this.changed();
+		this.edited();
 	}
 }
 

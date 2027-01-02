@@ -51,6 +51,9 @@ export class Calendars implements Service {
 	remove(calendarId: string, id: string, etag: string | undefined, send: Send): Promise<void> {
 		return this.of(calendarId).remove(calendarId, id, etag, send);
 	}
+	revive(calendarId: string, id: string, send: Send): Promise<GoogleEvent> {
+		return this.of(calendarId).revive(calendarId, id, send);
+	}
 	/** Between two Google calendars only. Anything else is a copy, and then a delete. */
 	move(calendarId: string, id: string, to: string, send: Send): Promise<GoogleEvent> {
 		if (isICloud(calendarId) || isICloud(to)) throw new Error('iCloud has no way to move an event.');

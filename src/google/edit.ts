@@ -51,6 +51,21 @@ export class Cancelled extends Error {
 	theirs = false;
 }
 
+/** What a change sent, the event it was sent over, and what came back. */
+interface Patched {
+	saved: GoogleEvent;
+	old: GoogleEvent;
+	body: Body;
+}
+interface Result {
+	done: Done;
+	/** What stays on screen: a change to the events there, and new ones. */
+	keep: [Alter, CalEvent[]];
+	/** An event or series that has dates on screen only because of this change. */
+	made?: { id: string; calendarId?: string };
+	undo?: () => Promise<void>;
+}
+
 interface Split {
 	calendarId: string;
 	seriesId: string;
@@ -72,6 +87,11 @@ const nullless = (b: Body): Body => Object.fromEntries(Object.entries(b).filter(
 
 /** Fields that make up the same event in a new series. */
 const KEPT = ['summary', 'description', 'location', 'colorId', 'attendees', 'reminders', 'transparency', 'visibility', 'guestsCanInviteOthers', 'guestsCanModify', 'guestsCanSeeOtherGuests', 'extendedProperties', 'attachments', 'conferenceData', 'source', 'anyoneCanAddSelf', 'url', 'copyOf'];
+
+const keptOf = (e: GoogleEvent): Body => Object.fromEntries(KEPT.flatMap((k) => ((e as unknown as Body)[k] === undefined ? [] : [[k, (e as unknown as Body)[k]]])));
+/** Everything that makes an event what it is. */
+const WHOLE = [...KEPT.filter((k) => k !== 'copyOf' && k !== 'source'), 'start', 'end', 'recurrence'];
+const CHANGED_SINCE = 'The event was changed again since, so it was left as it is.';
 
 const times = (w: When, zone: string): Body => ({
 	start: w.allDay ? { date: w.start, dateTime: null, timeZone: null } : { date: null, dateTime: new Date(w.start).toISOString(), timeZone: zone },
@@ -127,18 +147,18 @@ export class Editor {
 			const saved = await this.google.insert(calendarId, body, send);
 			const event = this.local(calendarId, saved);
 			// A series shows as its first date until the refresh brings the rest.
-			return { done: { text: 'Event created.', event }, keep: [same, saved.recurrence ? [] : [event]] };
+			return {
+				done: { text: 'Event created.', event },
+				keep: [same, saved.recurrence ? [] : [event]],
+				made: saved,
+				undo: async () => {
+					const now = await this.google.get(calendarId, id);
+					if (now.status === 'cancelled') return;
+					if (!looksSame(saved, now)) throw new Error(CHANGED_SINCE);
+					await this.google.remove(calendarId, id, now.etag, send);
+				},
+			};
 		}, same);
-	}
-
-	/** Takes back an event that was just made, unless someone has changed it since. */
-	async uncreate(made: CalEvent): Promise<void> {
-		await this.run((e) => (isSame(e, made) ? null : e), [], async () => {
-			const now = await this.google.get(made.calendarId, made.id);
-			if (now.status !== 'cancelled' && !sameAsShown(made, this.local(made.calendarId, now))) throw new Error('The event was changed since, so it was left as it is.');
-			await this.google.remove(made.calendarId, made.id, now.etag, 'none');
-			return { done: { text: '' }, keep: [(e) => (isSame(e, made) ? null : e), []] };
-		});
 	}
 
 	// ---- Change ----
@@ -171,7 +191,12 @@ export class Editor {
 			// After "this and following", the event in hand belongs to the new series.
 			const event = done.event ?? shown;
 			const moved = await this.move(event, (scope === 'following' && done.event?.seriesId) || series?.id || now.id, to, send);
-			return edits ? { text: `${done.text} ${moved.text}`, event: moved.event } : moved;
+			if (!edits) return moved;
+			const { undo } = done;
+			return { text: `${done.text} ${moved.text}`, event: moved.event, undo: async () => {
+				await moved.undo?.();
+				await undo?.();
+			} };
 		} catch (e) {
 			if (!edits) throw e;
 			throw new Error(`Your other changes were saved, but the event is still in its old calendar. ${e instanceof Error ? e.message : String(e)}`, { cause: e });
@@ -195,8 +220,10 @@ export class Editor {
 			const now = await this.google.get(shown.calendarId, shown.id);
 			if (now.status === 'cancelled') throw new Error('This event was deleted.');
 			check(now);
-			const saved = this.local(shown.calendarId, await this.google.patch(shown.calendarId, shown.id, this.body(now, change, deviceZone()), now.etag, 'none'));
-			return { done: { text: '', event: saved }, keep: [replace(shown, saved), []] };
+			const body = this.body(now, change, deviceZone());
+			const after = await this.google.patch(shown.calendarId, shown.id, body, now.etag, 'none');
+			const saved = this.local(shown.calendarId, after);
+			return { done: { text: '', event: saved }, keep: [replace(shown, saved), []], undo: () => this.putBack(shown.calendarId, { saved: after, old: now, body }, 'none') };
 		});
 	}
 
@@ -206,16 +233,15 @@ export class Editor {
 		const build = (base: GoogleEvent) => this.body(base, change, zone);
 		const after = { ...shown, ...preview(change, shown) };
 		return this.run((e) => (isSame(e, shown) ? after : e), [], async () => {
-			const saved = await this.patch(calendarId, now, build, send, ask);
+			const patched = await this.patch(calendarId, now, build, send, ask);
+			const { saved } = patched;
 			const event = this.local(calendarId, saved);
-			const onlyTime = Object.keys(change).join() === 'when';
+			const repeats = !!saved.recurrence && !now.recurrence;
 			return {
-				done: {
-					text: onlyTime ? 'Event moved.' : 'Event saved.',
-					event,
-					...(onlyTime ? { undo: () => this.putBack(calendarId, saved, times(whenOf(now), zone), send) } : {}),
-				},
-				keep: saved.recurrence && !now.recurrence ? [(e) => (isSame(e, shown) ? null : e), []] : [replace(shown, event), []],
+				done: { text: Object.keys(change).join() === 'when' ? 'Event moved.' : 'Event saved.', event },
+				keep: repeats ? [(e) => (isSame(e, shown) ? null : e), []] : [replace(shown, event), []],
+				...(repeats ? { made: saved } : {}),
+				undo: () => this.putBack(calendarId, patched, send),
 			};
 		});
 	}
@@ -227,6 +253,7 @@ export class Editor {
 		const planned = { start: now.originalStartTime ?? now.start } as GoogleEvent;
 		let extra: Body = {};
 		let renamed: ((id: string) => EventLink | null) | null = null;
+		let exceptions: GoogleEvent[] = [];
 		if (change.when || change.recurrence) {
 			let rule = change.recurrence ?? old;
 			let when = whenOf(series);
@@ -246,7 +273,7 @@ export class Editor {
 					rule = moved;
 				}
 			}
-			const exceptions = await this.google.exceptions(calendarId, series);
+			exceptions = await this.google.exceptions(calendarId, series);
 			const edited = exceptions.filter((e) => e.status !== 'cancelled').length;
 			if (edited && !(await ask.warn(`${edited === 1 ? 'One date in this series was' : `${edited} dates in this series were`} changed separately. Changing the time or repeat for every date can undo ${edited === 1 ? 'that change' : 'those changes'}.`, 'Change every date'))) throw new Cancelled();
 			const off = [...skipped(old, zone), ...exceptions.filter((e) => e.status === 'cancelled' && e.originalStartTime).map((e) => wallOf(e.originalStartTime, zone))];
@@ -267,17 +294,21 @@ export class Editor {
 			return { ...e, ...moved, ...(delta && change.when ? slide(e, delta[0], delta[1], change.when.allDay) : { start: e.start, end: e.end, allDay: e.allDay }) };
 		};
 		return this.run(alter, [], async () => {
-			const saved = await this.patch(calendarId, series, (base) => ({ ...this.body(base, rest, zone), ...extra }), send, ask);
+			const patched = await this.patch(calendarId, series, (base) => ({ ...this.body(base, rest, zone), ...extra }), send, ask);
 			const back = renamed && (await this.relink(calendarId, renamed));
-			const timeOnly = Object.keys(change).join() === 'when';
 			return {
 				done: {
-					text: timeOnly ? 'Every date moved.' : 'Every date saved.',
+					text: Object.keys(change).join() === 'when' ? 'Every date moved.' : 'Every date saved.',
 					// The dates of a moved series get new IDs, so there is no single event to keep showing.
 					...(extra.start || extra.recurrence !== undefined ? {} : { event: alter(shown) ?? undefined }),
-					...(timeOnly ? { undo: () => this.putBack(calendarId, saved, { ...times(whenOf(series), zone), recurrence: old }, send).then(() => back?.()) } : {}),
 				},
 				keep: [alter, []],
+				made: series,
+				undo: async () => {
+					await this.putBack(calendarId, patched, send);
+					await this.putDatesBack(calendarId, exceptions, send);
+					await back?.();
+				},
 			};
 		});
 	}
@@ -317,10 +348,9 @@ export class Editor {
 		const off = [...skipped(old, zone), ...exceptions.filter((e) => e.status === 'cancelled').map((e) => wallOf(e.originalStartTime, zone))].filter((w) => w >= from);
 		const plain = rule.filter((l) => !/^EXDATE/i.test(l));
 		const newId = newEventId();
-		const kept = Object.fromEntries(KEPT.flatMap((k) => ((series as unknown as Body)[k] === undefined ? [] : [[k, (series as unknown as Body)[k]]])));
 		const { when: _w, recurrence: _r, ...rest } = change;
 		const body = nullless({
-			...kept,
+			...keptOf(series),
 			...this.body(series, rest, zone),
 			...times(when, zone),
 			...(plain.length ? { recurrence: [...fitUntil(plain, when.allDay), ...skipLine([...new Set(off.map(shift))], zone)] } : {}),
@@ -353,17 +383,20 @@ export class Editor {
 			);
 			const first = { ...this.local(calendarId, saved), ...(saved.recurrence ? {} : { seriesId: undefined }) };
 			const undo = async () => {
-				await this.run(same, [], async () => {
-					const trimmed = await this.google.get(calendarId, series.id);
-					await this.google.patch(calendarId, series.id, { recurrence: old }, trimmed.etag, send);
-					await this.google.remove(calendarId, newId, undefined, send);
-					return { done: { text: '' }, keep: [same, []] };
-				});
+				const [trimmed, now] = [await this.google.get(calendarId, series.id), await this.google.get(calendarId, newId)];
+				if (trimmed.status === 'cancelled' || now.status === 'cancelled' || !looksSame(saved, now)) throw new Error(CHANGED_SINCE);
+				this.journal.save({ calendarId, seriesId: series.id, newId, recurrence: old } satisfies Split);
+				await this.google.patch(calendarId, series.id, { recurrence: old }, trimmed.etag, send);
+				await this.google.remove(calendarId, newId, undefined, send);
+				this.journal.save(null);
+				await this.putDatesBack(calendarId, exceptions, send);
 				await back();
 			};
 			return {
-				done: { text: 'This and following dates saved.', event: first, ...(Object.keys(change).join() === 'when' && !exceptions.length ? { undo } : {}) },
+				done: { text: 'This and following dates saved.', event: first },
 				keep: [(e) => (isSame(e, shown) ? null : alter(e)), []],
+				made: saved,
+				undo,
 			};
 		});
 	}
@@ -406,7 +439,7 @@ export class Editor {
 				text += ' Its reminders or color may not have moved with it, so check them.';
 			}
 			const event2 = { ...event, calendarId: to, etag: undefined };
-			return { done: { text, event: event2, undo: async () => void (await this.move(event2, id, from, send)) }, keep: [alter, []] };
+			return { done: { text, event: event2 }, keep: [alter, []], made: { ...before, calendarId: to }, undo: async () => void (await this.move(event2, id, from, send)) };
 		});
 	}
 
@@ -426,9 +459,10 @@ export class Editor {
 			const changed = files || !before.recurrence ? [] : await this.google.exceptions(from, before);
 			if (changed.some((e) => e.status !== 'cancelled')) throw new Error('Some dates of this event were changed on their own, and those changes can\'t move between Google and iCloud.');
 			this.journal.save({ from, id, to, newId } satisfies Copying);
+			let copied: GoogleEvent;
 			try {
-				if (files) await this.google.copy(from, id, to, newId);
-				else await this.google.insert(to, { ...portable(before, event, changed, isICloud(to)), id: newId }, 'none');
+				if (files) copied = await this.google.copy(from, id, to, newId);
+				else copied = await this.google.insert(to, { ...portable(before, event, changed, isICloud(to)), id: newId }, 'none');
 				// With its version, so that a change made this very moment isn't lost with it.
 				await this.google.remove(from, id, before.etag, 'none');
 			} catch (e) {
@@ -437,11 +471,21 @@ export class Editor {
 				throw new Error('The move stopped halfway, so the event may show in both calendars for now. It will be put right the next time the calendar loads.', { cause: e });
 			}
 			this.journal.save(null);
-			await this.relink(from, (x) => (x === id || splitId(x)?.series === id ? { calendarId: to, id: rename(x) } : null));
+			const back = await this.relink(from, (x) => (x === id || splitId(x)?.series === id ? { calendarId: to, id: rename(x) } : null));
 			const event2 = alter(event) as CalEvent;
 			const name = this.store.calendars.find((x) => x.id === to)?.name ?? 'the other calendar';
-			// Going back from the other service would lose what only the first one keeps, such as an event's own color.
-			return { done: { text: `Moved to ${name}.`, event: event2, ...(files ? { undo: async () => void (await this.carry(event2, newId, from)) } : {}) }, keep: [alter, []] };
+			// The first one comes back with everything it had. The copy may have less, such as an event's own color.
+			const undo = async () => {
+				const now = await this.google.get(to, newId);
+				if (now.status === 'cancelled' || !looksSame(copied, now)) throw new Error(CHANGED_SINCE);
+				this.journal.save({ from: to, id: newId, to: from, newId: id } satisfies Copying);
+				await this.bring(from, before, 'none');
+				await this.putDatesBack(from, changed, 'none');
+				await this.google.remove(to, newId, now.etag, 'none');
+				this.journal.save(null);
+				await back();
+			};
+			return { done: { text: `Moved to ${name}.`, event: event2 }, keep: [alter, []], made: { ...before, id: newId, calendarId: to }, undo };
 		});
 	}
 
@@ -482,14 +526,28 @@ export class Editor {
 			return scope === 'following' && +toDate(e.start) < cut ? e : null;
 		};
 		return this.run(alter, [], async () => {
-			if (scope === 'following')
-				await this.patch(calendarId, series as GoogleEvent, (base) => ({ recurrence: endBefore(base.recurrence ?? [], now.originalStartTime?.date ?? new Date(timeOf(now.originalStartTime))) }), send, ask);
-			else await this.google.remove(calendarId, scope === 'all' ? (series as GoogleEvent).id : now.id, undefined, send);
-			return { done: { text: scope === 'this' ? 'Event deleted.' : scope === 'all' ? 'Every date deleted.' : 'This and following dates deleted.' }, keep: [alter, []] };
+			const first = scope === 'this' ? null : (series as GoogleEvent);
+			// Dates that were changed on their own are deleted too, and the series alone doesn't bring them back.
+			const dates = first ? (await this.google.exceptions(calendarId, first)).filter((e) => scope === 'all' || timeOf(e.originalStartTime) >= timeOf(now.originalStartTime)) : [];
+			let undo: () => Promise<void>;
+			if (first && scope === 'following') {
+				const patched = await this.patch(calendarId, first, (base) => ({ recurrence: endBefore(base.recurrence ?? [], now.originalStartTime?.date ?? new Date(timeOf(now.originalStartTime))) }), send, ask);
+				undo = () => this.putBack(calendarId, patched, send);
+			} else {
+				const old = first ?? now;
+				await this.google.remove(calendarId, old.id, undefined, send);
+				undo = () => this.undelete(calendarId, old, send);
+			}
+			return {
+				done: { text: scope === 'this' ? 'Event deleted.' : scope === 'all' ? 'Every date deleted.' : 'This and following dates deleted.' },
+				keep: [alter, []],
+				undo: async () => {
+					await undo();
+					await this.putDatesBack(calendarId, dates, send);
+				},
+			};
 		});
 	}
-
-	// ---- Shared steps ----
 
 	private async answer<T>(question: Promise<T | null>): Promise<T> {
 		const a = await question;
@@ -527,11 +585,11 @@ export class Editor {
 	}
 
 	/** Saves over the version in hand. If someone else got there first, asks which to keep unless nothing visible differs. */
-	private async patch(calendarId: string, base: GoogleEvent, build: (base: GoogleEvent) => Body, send: Send, ask: Ask): Promise<GoogleEvent> {
+	private async patch(calendarId: string, base: GoogleEvent, build: (base: GoogleEvent) => Body, send: Send, ask: Ask): Promise<Patched> {
 		for (let tries = 0; ; tries++) {
 			const body = build(base);
 			try {
-				return await this.google.patch(calendarId, base.id, body, base.etag, send);
+				return { saved: await this.google.patch(calendarId, base.id, body, base.etag, send), old: base, body };
 			} catch (e) {
 				if (!(e instanceof GoogleError) || e.status !== 412 || tries > 3) throw e;
 				const now = await this.google.get(calendarId, base.id);
@@ -542,14 +600,49 @@ export class Editor {
 		}
 	}
 
-	private putBack(calendarId: string, saved: GoogleEvent, body: Body, send: Send): Promise<void> {
-		return this.run(same, [], async () => {
-			const now = await this.google.get(calendarId, saved.id);
-			if (!looksSame(saved, now)) throw new Error('The event was changed again since, so it was left as it is.');
-			await this.google.patch(calendarId, saved.id, body, now.etag, send);
-			return { done: { text: '' }, keep: [same, []] };
-		}).then(() => undefined);
+	// ---- Undo ----
+
+	/** Puts back what a change replaced, unless that was changed again since. */
+	private async putBack(calendarId: string, { saved, old, body }: Patched, send: Send): Promise<void> {
+		const now = await this.google.get(calendarId, saved.id);
+		const keys = Object.keys(body);
+		if (now.status === 'cancelled' || !keys.every((k) => alike(k, saved, now))) throw new Error(CHANGED_SINCE);
+		await this.google.patch(calendarId, saved.id, former(old, saved, now, keys), now.etag, send);
 	}
+
+	/** Makes an event, or one date of a series, what it was. Brings it back first if it was deleted. */
+	private async bring(calendarId: string, old: GoogleEvent, send: Send): Promise<void> {
+		let now = await this.google.get(calendarId, old.id).catch((e) => {
+			if (isGone(e)) return null;
+			throw e;
+		});
+		if (old.status === 'cancelled') {
+			if (now && now.status !== 'cancelled') await this.google.remove(calendarId, old.id, now.etag, send);
+			return;
+		}
+		if (!now || now.status === 'cancelled') now = await this.google.revive(calendarId, old.id, send);
+		const keys = WHOLE.filter((k) => !alike(k, old, now));
+		if (keys.length) await this.google.patch(calendarId, old.id, former(old, now, now, keys), now.etag, 'none');
+	}
+
+	/** For the dates of a series that were changed or deleted on their own. */
+	private async putDatesBack(calendarId: string, dates: GoogleEvent[], send: Send): Promise<void> {
+		for (const e of dates) await this.bring(calendarId, e, send);
+	}
+
+	private async undelete(calendarId: string, old: GoogleEvent, send: Send): Promise<void> {
+		try {
+			await this.bring(calendarId, old, send);
+		} catch (e) {
+			// Google keeps deleted events for a while only. A plain one can be made again.
+			if (!(e instanceof GoogleError) || e.busy || e.status >= 500 || e.retried || old.recurringEventId || old.recurrence || otherGuests(old)) throw e;
+			const id = newEventId();
+			await this.google.insert(calendarId, { ...keptOf(old), start: old.start, end: old.end, id }, 'none');
+			await this.relink(calendarId, (x) => (x === old.id ? { calendarId, id } : null));
+		}
+	}
+
+	// ---- Shared steps ----
 
 	private body(base: GoogleEvent, c: Change, zone: string): Body {
 		const people = base.attendees ?? [];
@@ -574,13 +667,28 @@ export class Editor {
 		};
 	}
 
-	/** Shows a change, runs it, then keeps what Google saved or puts everything back. */
-	private async run(alter: Alter | (() => null), add: CalEvent[], action: () => Promise<{ done: Done; keep: [Alter, CalEvent[]] }>, shownAs: Alter = alter): Promise<Done> {
+	/** Shows a change, runs it, then keeps what Google saved or puts everything back. Its undo shows at once in the same way. */
+	private async run(alter: Alter | (() => null), add: CalEvent[], action: () => Promise<Result>, shownAs: Alter = alter): Promise<Done> {
+		const before = this.store.all(true);
 		const shown = this.store.preview(shownAs, add);
 		try {
-			const { done, keep } = await action();
+			const { done, keep, made, undo } = await action();
 			shown.keep(...keep);
-			return done;
+			if (!undo) return done;
+			const [now, more] = keep;
+			const old = before.filter((e) => now(e) !== e);
+			const calendarId = made?.calendarId ?? done.event?.calendarId ?? old[0]?.calendarId;
+			const gone = new Set([...old.flatMap((e) => now(e) ?? []), ...more].map(keyOf));
+			const back: Alter = (e) => (gone.has(keyOf(e)) || (made && e.calendarId === calendarId && (e.seriesId === made.id || e.id === made.id)) ? null : e);
+			return {
+				...done,
+				undo: async () => {
+					await this.run(back, old, async () => {
+						await undo();
+						return { done: { text: '' }, keep: [back, old] };
+					});
+				},
+			};
 		} catch (e) {
 			shown.drop();
 			if (e instanceof UnsureError || e instanceof GoogleError) this.after();
@@ -626,9 +734,40 @@ const OWN = ['reminders', 'colorId', 'transparency', 'visibility'] as const;
 /** For comparing. Google can send the same reminders in another order. */
 const settingText = (v: GoogleEvent[(typeof OWN)[number]]) =>
 	typeof v === 'object' ? JSON.stringify([!!v.useDefault, (v.overrides ?? []).map((r) => `${r.method} ${r.minutes}`).sort()]) : v;
+const doneOf = (e: GoogleEvent) => e.extendedProperties?.private?.[DONE] === '1';
+
+/** Whether two versions of an event have the same in one field. */
+function alike(key: string, a: GoogleEvent, b: GoogleEvent): boolean {
+	const [x, y] = [a, b].map((e) => (e as unknown as Body)[key]);
+	if (key === 'start' || key === 'end') return !a[key]?.date === !b[key]?.date && timeOf(a[key]) === timeOf(b[key]);
+	if (key === 'attendees') return (a.attendees?.length ?? 0) === (b.attendees?.length ?? 0);
+	// A new Meet link takes a moment, so its details change by themselves.
+	if (key === 'conferenceData') return !x === !y;
+	if (key === 'extendedProperties') return doneOf(a) === doneOf(b);
+	if (key === 'reminders') return settingText(a.reminders) === settingText(b.reminders);
+	return (x && typeof x === 'object' ? JSON.stringify(x) : x || '') === (y && typeof y === 'object' ? JSON.stringify(y) : y || '');
+}
+
+/** The fields of an event as they were, to send over how it is now. */
+function former(old: GoogleEvent, saved: GoogleEvent, now: GoogleEvent, keys: string[]): Body {
+	const one = (key: string): unknown => {
+		if (key === 'start' || key === 'end') return { date: null, dateTime: null, timeZone: null, ...old[key] };
+		// Guests who have answered since keep their answers.
+		if (key === 'attendees') {
+			const reply = (e: GoogleEvent) => e.attendees?.find((p) => p.self)?.responseStatus;
+			return (old.attendees ?? []).map((p) => (p.self && reply(saved) === reply(now) ? p : (now.attendees?.find((n) => n.email && n.email === p.email) ?? p)));
+		}
+		if (key === 'extendedProperties') return { private: { ...now.extendedProperties?.private, [DONE]: doneOf(old) ? '1' : '0' } };
+		if (key === 'reminders') return old.reminders ?? { useDefault: true };
+		return (old as unknown as Body)[key] ?? (/^(summary|description|location)$/.test(key) ? '' : null);
+	};
+	return Object.fromEntries(keys.map((k) => [k, one(k)]));
+}
+
 const ODD_RULE = 'This event repeats in an unusual way that this plugin can\'t change safely. Choose "This event", or change the series in its own calendar app.';
 const same: Alter = (e) => e;
-const isSame = (a: CalEvent, b: CalEvent) => a.id === b.id && a.calendarId === b.calendarId;
+const keyOf = (e: CalEvent) => `${e.calendarId}/${e.id}`;
+export const isSame = (a: CalEvent, b: CalEvent) => a.id === b.id && a.calendarId === b.calendarId;
 const replace = (old: CalEvent, now: CalEvent): Alter => (e) => (isSame(e, old) ? now : e);
 const meetRequest = (): Body => ({ conferenceData: { createRequest: { requestId: newEventId(), conferenceSolutionKey: { type: 'hangoutsMeet' } } } });
 const isFirst = (series: GoogleEvent, now: GoogleEvent) => timeOf(now.originalStartTime) <= timeOf(series.start);

@@ -89,11 +89,6 @@ export class Changes {
 		}
 	}
 
-	uncreate(made: CalEvent): Promise<void> {
-		const w = this.of(made);
-		return w?.kind === 'create' ? this.takeBack(w, null) : this.editor.uncreate(made);
-	}
-
 	async change(shown: CalEvent, change: Change, ask: Ask, quiet = false): Promise<Done> {
 		const now = this.of(shown);
 		if (now || this.store.offline) return this.later(shown, change, quiet);
@@ -135,9 +130,13 @@ export class Changes {
 		const now = this.of(shown);
 		const keep = (tried = false): Done => {
 			// A new event that never left this device is simply gone.
-			if (now?.kind === 'create' && !now.tried) this.put(now, null);
-			else this.put(now ?? null, { kind: 'remove', base: now?.base ?? shown, change: {}, ...(now?.tried || tried ? { tried: true } : {}) });
-			return { text: 'Deleted on this device. It will sync when there\'s internet.' };
+			if (now?.kind === 'create' && !now.tried) {
+				this.put(now, null);
+				return { text: 'Event deleted.', undo: async () => this.put(null, now) };
+			}
+			const w: Waiting = { kind: 'remove', base: now?.base ?? shown, change: {}, ...(now?.tried || tried ? { tried: true } : {}) };
+			this.put(now ?? null, w);
+			return { text: 'Deleted on this device. It will sync when there\'s internet.', undo: () => this.takeBack(w, now ?? null) };
 		};
 		if (now || this.store.offline) return keep();
 		let wide = false;
@@ -174,7 +173,7 @@ export class Changes {
 		};
 		if (now?.kind === 'create' && now.tried && w.base.calendarId !== now.base.calendarId) throw new Error('Connect to the internet to move this event to another calendar. It may already be saved in this one.');
 		this.put(now ?? null, w);
-		return { text: repeats ? 'Saved on this device for this date only. It will sync when there\'s internet.' : LATER, event: this.look(w), ...(change.when ? { undo: () => this.takeBack(w, now ?? null) } : {}) };
+		return { text: repeats ? 'Saved on this device for this date only. It will sync when there\'s internet.' : LATER, event: this.look(w), undo: () => this.takeBack(w, now ?? null) };
 	}
 
 	// ---- Sending ----
@@ -187,7 +186,8 @@ export class Changes {
 			const before = !!w.tried;
 			this.mark(w, { tried: true, problem: undefined });
 			try {
-				await this.sendOne(w, before, about(this.look(w)));
+				const { undo } = await this.sendOne(w, before, about(this.look(w)));
+				if (undo) this.sent.set(w, undo);
 				sent++;
 			} catch (e) {
 				if (e instanceof Cancelled && e.theirs) {
@@ -206,18 +206,15 @@ export class Changes {
 		return sent;
 	}
 
-	private async sendOne(w: Waiting, tried: boolean, asked: Ask): Promise<void> {
+	private async sendOne(w: Waiting, tried: boolean, asked: Ask): Promise<Done> {
 		const ask: Ask = { ...asked, scope: async () => 'this', ...(w.quiet ? { notify: async (): Promise<Send> => 'none' } : {}) };
 		const { base, change } = w;
-		if (w.kind === 'create') await this.editor.create(base.calendarId, base.id, change, ask);
-		else if (w.kind === 'remove') await this.editor.remove(base, ask);
-		else {
-			const { calendarId: to, ...rest } = change;
-			// If the earlier try got as far as the other calendar, only the rest is left to do.
-			const there = tried && to ? await this.find(to, base.id) : null;
-			if (there && there.status !== 'cancelled') await this.editor.change({ ...base, calendarId: to as string, etag: undefined }, rest, ask);
-			else await this.editor.change(base, change, ask);
-		}
+		if (w.kind === 'create') return this.editor.create(base.calendarId, base.id, change, ask);
+		if (w.kind === 'remove') return this.editor.remove(base, ask);
+		const { calendarId: to, ...rest } = change;
+		// If the earlier try got as far as the other calendar, only the rest is left to do.
+		const there = tried && to ? await this.find(to, base.id) : null;
+		return there && there.status !== 'cancelled' ? this.editor.change({ ...base, calendarId: to as string, etag: undefined }, rest, ask) : this.editor.change(base, change, ask);
 	}
 
 	private async find(calendarId: string, id: string): Promise<GoogleEvent | null> {
@@ -237,9 +234,19 @@ export class Changes {
 		for (const w of [...this.list]) this.put(w, null);
 	}
 
+	/** How to undo the changes that were sent since. */
+	private sent = new WeakMap<Waiting, () => Promise<void>>();
+
 	private async takeBack(w: Waiting, old: Waiting | null): Promise<void> {
-		if (!this.list.includes(w) || w.tried) throw new Error('This change was already sent, so it can\'t be undone here.');
-		this.put(w, old);
+		if (this.list.includes(w) && !w.tried) return this.put(w, old);
+		const undo = this.sent.get(w);
+		if (undo) {
+			await undo();
+			// The earlier change went out as part of this one, so it is undone too.
+			if (old) this.sent.set(old, async () => {});
+			return;
+		}
+		throw new Error(this.list.includes(w) ? 'This change is being sent. Undo it once it has synced.' : 'This change can\'t be undone anymore.');
 	}
 
 	// ---- Keeping them ----

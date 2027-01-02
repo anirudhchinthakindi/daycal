@@ -197,7 +197,8 @@ export class FakeCalendar {
 			mail(this.find(calendar, id) as Raw);
 			return ok(this.find(calendar, id));
 		}
-		if (!old || old.status === 'cancelled') return error(method === 'DELETE' ? 410 : 404, 'notFound');
+		// A deleted event stays around for a while, and can be brought back.
+		if (!old || (old.status === 'cancelled' && !(method === 'PATCH' && body.status === 'confirmed'))) return error(method === 'DELETE' ? 410 : 404, 'notFound');
 		if (match && match !== old.etag) return error(412, 'conditionNotMet');
 		if (action === 'move') {
 			const to = url.searchParams.get('destination') ?? '';

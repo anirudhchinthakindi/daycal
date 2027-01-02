@@ -375,8 +375,14 @@ test('moves from Google to iCloud and the other way', async () => {
 	await s.refresh();
 	await s.editor.remove(s.shown()[1] as never, s.ask);
 	const dates = days(s, 'Yoga');
-	const done = await s.editor.change(s.shown()[0] as never, { calendarId: HOME }, s.ask);
-	assert.equal(done.undo, undefined);
+	const all = () => JSON.stringify(s.cal.seen('a').map((e) => ({ ...e, etag: 0, status: 0, updated: 0 })).map((e) => Object.entries(e).sort(([x], [y]) => (x < y ? -1 : 1))));
+	const whole = all();
+	const tried = await s.editor.change(s.shown()[0] as never, { calendarId: HOME }, s.ask);
+	await tried.undo?.();
+	await s.settled();
+	assert.equal(all(), whole);
+	assert.equal(s.apple.folders.get('home')?.files.size, 0);
+	await s.editor.change(s.shown()[0] as never, { calendarId: HOME }, s.ask);
 	await s.settled();
 	assert.deepEqual(days(s, 'Yoga'), dates);
 	const e = s.shown()[0];
@@ -457,4 +463,16 @@ test('the allowlist stops changes to other iCloud calendars', async () => {
 	s.apple.folder('private');
 	await assert.rejects(s.icloud.insert('icloud:private', { id: 'x', summary: 'x', start: { date: '2027-01-05' }, end: { date: '2027-01-06' } }, 'none'), /only change your test calendars/);
 	assert.deepEqual(s.apple.writes, []);
+});
+
+test('deleting a date, a series or an event in iCloud can be undone', async () => {
+	for (const scope of ['this', 'following', 'all'] as const) {
+		const s = await withClass(undefined, ...vevent('UID:CLASS', 'SUMMARY:Moved', `RECURRENCE-ID;TZID=${NY}:20270126T090000`, `DTSTART;TZID=${NY}:20270127T090000`, `DTEND;TZID=${NY}:20270127T100000`));
+		const before = s.screen();
+		s.answers.scope = scope;
+		const done = await s.editor.remove(s.shown()[1] as never, s.ask);
+		assert.notDeepEqual(await s.settled(), before);
+		await done.undo?.();
+		assert.deepEqual(await s.settled(), before, scope);
+	}
 });

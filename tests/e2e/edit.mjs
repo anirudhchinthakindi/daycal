@@ -79,7 +79,7 @@ await check('choosing another calendar moves the same event, and Undo brings it 
   await page.locator(area).getByLabel('Calendar', { exact: true }).selectOption({ label: 'Assignments' });
   await settle();
   const e = await one('Darkroom session'); is([e.calendar, e.id], ['tasks', id]);
-  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click();
+  await page.locator('.notice, .daycal-toast').getByRole('button', { name: 'Undo' }).last().click();
   await settle();
   is((await one('Darkroom session')).calendar, 'events');
   await reset();
@@ -115,7 +115,7 @@ await check('a note is made from an event, follows it to another calendar, and l
   await back.click(); await sleep(700); await page.locator(`${area} h2`, { hasText: 'Darkroom session' }).waitFor(); await shot('note-event');
   await page.locator(area).locator('.daycal-note', { hasText: 'Darkroom session' }).waitFor(); is(await button('+ Note').count(), 0);
   await page.locator(area).getByLabel('Calendar', { exact: true }).selectOption({ label: 'Assignments' }); await settle(); is(/event: (.*)/.exec(await read(path))[1], `tasks/${id}`);
-  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click(); await settle(); is(/event: (.*)/.exec(await read(path))[1], `events/${id}`);
+  await page.locator('.notice, .daycal-toast').getByRole('button', { name: 'Undo' }).last().click(); await settle(); is(/event: (.*)/.exec(await read(path))[1], `events/${id}`);
   await reset(); await openEvent('Darkroom session');
   await p(async (x) => { const f = window.app.vault.getAbstractFileByPath(x); await window.app.fileManager.renameFile(f, 'Moved.md'); }, path); await sleep(500); await page.locator(area).locator('.daycal-note', { hasText: 'Moved' }).waitFor();
   await p(async (v) => void (await window.app.vault.create('Twin.md', `---\nevent: ${v}\n---\n`)), `events/${id}`); await sleep(600); is((await page.locator(area).locator('.daycal-note').allInnerTexts()).map((t) => t.trim()).sort(), ['Moved', 'Twin']); await shot('two-notes');
@@ -160,7 +160,7 @@ await check('dragging moves an event by the distance dragged, with Undo', async 
   await settle();
   is(hours(await one('Film walk')), ['07:00', '08:00']);
   await shot('moved');
-  await page.locator('.notice').getByRole('button', { name: 'Undo' }).last().click(); await settle();
+  await page.locator('.notice, .daycal-toast').getByRole('button', { name: 'Undo' }).last().click(); await settle();
   is(hours(await one('Film walk')), ['06:00', '07:00']);
 });
 await check(phone ? 'long-press on empty space makes an hour there' : 'dragging on empty space makes an event of that length', async () => {
@@ -178,16 +178,46 @@ await check(phone ? 'long-press on empty space makes an hour there' : 'dragging 
 });
 if (!phone) await check('dragging the bottom edge makes an event longer', async () => {
   await scrollTo('03:00');
-  const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
+  await scrollTo('02:00'); const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
   await drag(b.x + 40, b.y + b.height - 2, b.x + 40, b.y + b.height - 2 + h);
   await settle(); is(hours(await one('Early call')), ['04:00', '06:00']);
 });
 if (!phone) await check('dragging the top edge changes the start only, and Cmd or Ctrl+Z puts it back', async () => {
-  const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
+  await scrollTo('02:00'); const h = await slot(); await grid('Early call').hover(); const b = await grid('Early call').boundingBox();
   await drag(b.x + 40, b.y + 3, b.x + 40, b.y + 3 - h);
   await settle(); is(hours(await one('Early call')), ['03:30', '06:00']);
   await page.keyboard.press('Control+z'); await settle(); is(hours(await one('Early call')), ['04:00', '06:00']);
 });
+if (!phone) {
+  await check('Ctrl+Z takes back a delete, an edit and a tick, one after the other', async () => {
+    await reset(); await scrollTo('03:00'); const was = await one('Early call'); const key = (k) => page.keyboard.press(k);
+    await openEvent('Early call'); await button('Edit').click(); await page.locator(area).getByLabel('Title', { exact: true }).fill('Late call'); await button('Save').click(); await settle(); await one('Late call');
+    await openEvent('Late call'); await key('Delete'); await answer('Delete'); await settle(); is((await saved('Late call')).length, 0); await shot('deleted');
+    await key('Control+z'); await settle(); await one('Late call'); is(await grid('Late call').count(), 1);
+    await key('Control+z'); await settle(); is((await saved('Late call')).length, 0);
+    const now = await one('Early call'); for (const x of [was, now]) for (const k of ['etag', 'updated', 'sequence', 'status']) delete x[k];
+    is(Object.entries(now).filter(([, v]) => v != null).sort(), Object.entries(was).filter(([, v]) => v != null).sort());
+  });
+  await check('Ctrl+F opens search from the calendar and from a text box', async () => {
+    const box = page.locator('.daycal').getByRole('searchbox').or(page.locator('.daycal input[type=search]')).first();
+    await reset(); await page.keyboard.press('Control+f'); await box.waitFor(); await page.keyboard.type('Group'); await page.keyboard.press('Control+f'); is(await page.evaluate(() => document.activeElement.tagName), 'INPUT'); await shot('search-key'); await page.keyboard.press('Escape'); await reset();
+  });
+  await check('a checklist has its own undo', async () => {
+    await openEvent('Early call'); await button('Edit').click(); const f = page.locator(area); const texts = () => f.locator('.daycal-editor textarea').evaluateAll((l) => l.map((x) => x.value));
+    await f.locator('.daycal-editor textarea').last().click(); const was = await texts(); await page.keyboard.press('Control+End'); await page.keyboard.type('abc'); const typed = await texts();
+    await button('+ Add item').click(); const after = await texts(); if (JSON.stringify(after) === JSON.stringify(typed)) throw new Error('nothing was added');
+    await page.keyboard.press('Control+z'); is(await texts(), typed); await page.keyboard.press('Control+z'); is(await texts(), was); await page.keyboard.press('Control+Shift+z'); is(await texts(), typed);
+    await button('Cancel').click(); await answer('Discard'); await sleep(300); await reset();
+  });
+  await check('a click, a drag and a refresh draw only the events that changed', async () => {
+    await scrollTo('02:00'); await sleep(300);
+    await p(() => { window.drawnCount = 0; window.drawnWatch = new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) window.drawnCount += (n.matches('.fc-event') ? 1 : 0) + n.querySelectorAll('.fc-event').length; }))); window.drawnWatch.observe(document.querySelector('.daycal'), { childList: true, subtree: true }); });
+    const took = async (run) => { await p(() => (window.drawnCount = 0)); await run(); await settle(); return p(() => window.drawnCount); };
+    const n = [await took(() => openEvent('Early call')), await took(() => reset()), await took(() => dragTo('Early call', '04:00', '05:00')), await took(() => p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.refresh()))];
+    await page.keyboard.press('Control+z'); await settle(); await p(() => window.drawnWatch.disconnect()); console.log('     drawn:', n.join());
+    if (n[0] > 4 || n[1] > 4 || n[2] > 12 || n[3] > 0) throw new Error(n.join());
+  });
+}
 await check('a Google Meet link can be added, seen and removed', async () => {
   const f = page.locator(area);
   await reset(); await scrollTo('03:00'); await openEvent('Early call'); await button('Edit').click(); await button('+ Google Meet').click(); await button('Save').click(); await settle();

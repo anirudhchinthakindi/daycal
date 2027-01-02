@@ -44,8 +44,8 @@ if (!phone) {
     await p(() => window.items.at(-1).click()); await page.locator('.daycal-form-title').waitFor(); await page.locator(area).getByRole('button', { name: 'Cancel' }).click(); await settle();
   });
   await check('it changes with the calendar, and goes away when turned off', async () => {
-    await p(() => { const start = new Date(Date.now() + 20 * 60_000); window.net.cal.add('events', { id: 'soon1', summary: 'Q&A call', start: { dateTime: start.toISOString() }, end: { dateTime: new Date(+start + 3600_000).toISOString() } }); window.app.workspace.getLeavesOfType('daycal')[0].view.refresh(); }); await sleep(2500);
-    is(/^Q&A call in (19|20)m$/.test(await p(() => window.trays.at(-1).title)), true, await p(() => window.trays.at(-1).title));
+    await p(() => { const start = new Date(Date.now() + 3 * 60_000); window.net.cal.add('events', { id: 'soon1', summary: 'Q&A call', start: { dateTime: start.toISOString() }, end: { dateTime: new Date(+start + 3600_000).toISOString() } }); window.app.workspace.getLeavesOfType('daycal')[0].view.refresh(); }); await sleep(2500);
+    is(/^Q&A call in [23]m$/.test(await p(() => window.trays.at(-1).title)), true, await p(() => window.trays.at(-1).title));
     is(await p(() => window.trays.length), 1); await toggle('Show the next event in the menu bar'); is(await p(() => window.trays.every((t) => t.gone)), true);
   });
 }

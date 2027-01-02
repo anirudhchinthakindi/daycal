@@ -459,6 +459,18 @@ export class EventFile {
 		stamp(main);
 	}
 
+	/** Puts a date back into the series after `skip`. False if it wasn't taken out. */
+	unskip(id: string): boolean {
+		const main = this.main as Component;
+		const gone = this.skipped();
+		const left = gone.filter((m) => this.dateId(m) !== id);
+		if (left.length === gone.length) return false;
+		main.removeAllProperties('exdate');
+		for (const m of left) addTime(this.root, main, 'exdate', m);
+		stamp(main);
+		return true;
+	}
+
 	/** Changed dates that no longer belong to any date of the series would show up as extra events. */
 	private dropStrays(): void {
 		const gone = this.repeats ? new Set(this.skipped().map((m) => m.ms)) : null;

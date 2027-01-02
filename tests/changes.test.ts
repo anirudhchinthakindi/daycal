@@ -179,7 +179,7 @@ test('an offline move or new event can be undone until it is sent', async () => 
 	const moved = await a.changes.change(a.shown('Talk')[0] as never, { when: when('2027-01-07', '11:00', '12:00') }, a.ask);
 	const made = await a.changes.create('a', 'made1', { fields: { summary: 'Lunch' }, when: when('2027-01-08', '12:00', '13:00') }, a.ask);
 	await moved.undo?.();
-	await a.changes.uncreate(made.event as never);
+	await made.undo?.();
 	assert.deepEqual(a.screen(), ['a 2027-01-05 09:00 Talk']);
 	assert.equal(a.changes.waiting.length, 0);
 });

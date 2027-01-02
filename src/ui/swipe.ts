@@ -80,7 +80,8 @@ export function onSidewaysScroll(area: HTMLElement, pane: HTMLElement, go: (dire
 			e.preventDefault();
 			window.clearTimeout(pause);
 			pause = window.setTimeout(() => {
-				if (!turned && pulled) settleFrom(pane, -pulled);
+				// By now another view may be showing, which slides on its own.
+				if (!turned && pulled && !off()) settleFrom(pane, -pulled);
 				pulled = turned = 0;
 			}, PAUSE_MS);
 			const dx = e.deltaMode ? e.deltaX * 40 : e.deltaX;

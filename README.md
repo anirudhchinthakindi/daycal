@@ -55,7 +55,7 @@ On both:
 
 ## Editing events
 
-Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a move, a message with an Undo button stays up for 8 seconds.
+Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a change, a message with an Undo button stays up for 8 seconds. `⌘Z` takes back the last change too, and pressing it again goes further back, up to 50 changes since Obsidian was opened. It also brings back a deleted event. If someone else has changed the same event since, DayCal leaves it alone and says so.
 
 To change an event, open it and click the part you want to change, such as the title, the time or a line of the description. The form opens there, ready to type. The + buttons under the details add what the event doesn't have yet.
 
@@ -104,7 +104,7 @@ Never enter your Apple account's own password. The plugin rejects anything that 
 iCloud works a little differently from Google:
 
 - iCloud emails guests by itself whenever an event changes, and an app can't turn that off. So events with guests are view only, and you can't add guests to an iCloud event.
-- An event can move between Google and iCloud. The plugin makes the copy first and deletes the original after that. Event colors don't come along, attached files become links, and there is no Undo.
+- An event can move between Google and iCloud. The plugin makes the copy first and deletes the original after that. Event colors don't come along, and attached files become links. Undo brings the original back with everything it had.
 - A repeating event in which single dates were changed can't cross over.
 
 Make a calendar named `DayCal Test` in iCloud to get a button that tries every kind of change on it. It only touches that calendar. I've tested this part against a stand-in for iCloud, not the real one yet.
@@ -138,11 +138,11 @@ These work on the Mac while the calendar is focused and you aren't typing.
 | `C` | Create an event |
 | `E` | Edit the open event |
 | `Delete` | Delete the open event, after asking |
-| `⌘Z` | Undo the last move |
+| `⌘Z` | Undo the last change |
 | `T` | Go to today |
 | `D`, `W`, `M`, `A` | Day, week, month or agenda |
 | `←`, `→` or `K`, `J` | Back or forward |
-| `/` | Search |
+| `⌘F` or `/` | Search |
 | `⌘Enter` | Save the event form |
 | `Esc` | Close the event panel or search |
 | `?` | Show this list |

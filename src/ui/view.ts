@@ -4,10 +4,10 @@ import listPlugin from '@fullcalendar/list';
 import { ItemView, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { button as plainButton } from './checklist';
 import { askIn, choose, reason } from './dialogs';
-import { Cancelled, type Change, copiedFields, type Done, type When } from '../google/edit';
+import { Cancelled, type Change, copiedFields, type Done, isSame, preview, type When } from '../google/edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
 import { GoogleError, newEventId } from '../google/google';
-import { describe } from '../data/store';
+import { type Alter, describe } from '../data/store';
 import { type EventLink, sameEvent } from '../data/link';
 import type DayCal from '../main';
 import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from '../data/model';
@@ -32,6 +32,10 @@ const UNDO_MS = 8000;
 const SAVED_SLOT = 'daycal:slot';
 /** Height of half an hour on the phone, in pixels. */
 const SLOT = { usual: 30, least: 11, most: 100 };
+/** Days drawn beyond the ones that are loaded, so the next page already has its events. */
+const SPARE_DAYS = 14;
+/** With more changed events than this, they are all drawn again at once. */
+const MANY = 60;
 const PHONE_WIDTH = 600;
 const REFRESH_MS = 60_000;
 
@@ -49,6 +53,7 @@ interface Place {
 const hourFrom = (start: Date): When => ({ start: start.toISOString(), end: new Date(+start + 3_600_000).toISOString(), allDay: false });
 const nineOn = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9);
 
+const keyOf = (e: CalEvent) => `${e.calendarId}/${e.id}`;
 const isPast = (e: CalEvent) => toDate(e.end) < new Date();
 
 interface Full {
@@ -64,7 +69,10 @@ export class CalendarView extends ItemView {
 	private phone = false;
 	private zone = '';
 	private watcher: ResizeObserver | null = null;
-	private shown = '';
+	/** What is on the grid, as text, to draw again only the events that changed. */
+	private drawn = new Map<string, string>();
+	/** True while an event is dragged or resized. It must stay under the pointer then. */
+	private moving = false;
 	private miniMonth = new Date();
 	private selected: CalEvent | null = null;
 	private sheet: EventSheet | null = null;
@@ -75,8 +83,8 @@ export class CalendarView extends ItemView {
 	/** The view the slider was last measured for. */
 	private measured = '';
 	private soon = 0;
-	/** Takes back the last change that can be taken back. */
-	private undo: (() => void) | null = null;
+	/** Takes away what was said last, so quick changes don't pile up messages. */
+	private hush: () => void = () => {};
 	/** What was last cut or copied. A cut event stays where it is until it's pasted. */
 	private clip: { event: CalEvent; cut: boolean; full: Promise<GoogleEvent | null> } | null = null;
 	private closeMenu: (() => void) | null = null;
@@ -109,7 +117,13 @@ export class CalendarView extends ItemView {
 		key('c', () => void this.create());
 		key('e', () => this.onSelected((e) => void this.edit(e)));
 		for (const name of ['Delete', 'Backspace']) key(name, () => this.onSelected((e) => void this.remove(e)));
-		key('z', () => this.undo?.(), ['Mod']);
+		// On a Mac, Ctrl+Z works like Cmd+Z.
+		for (const name of Platform.isMacOS ? ['Mod', 'Ctrl'] as const : ['Mod'] as const) key('z', () => this.form || this.takeBack(), [name]);
+		// From text boxes too, as in any other app.
+		this.scope.register(['Mod'], 'f', () => {
+			void this.openSearch();
+			return false;
+		});
 		const edit = (name: string, run: () => void) =>
 			this.scope?.register(['Mod'], name, (e) => {
 				// Selected text, and boxes being typed in, keep the usual keys.
@@ -202,7 +216,8 @@ export class CalendarView extends ItemView {
 		this.phone = this.isNarrow();
 		this.zone = zoneNow();
 		forgetFormats();
-		this.shown = '';
+		this.drawn.clear();
+		this.moving = false;
 		const el = this.contentEl;
 		el.empty();
 		el.toggleClass('is-narrow', this.phone);
@@ -366,11 +381,6 @@ export class CalendarView extends ItemView {
 			navLinkDayClick: (date) => this.show('timeGridDay', date),
 			moreLinkClick: () => void window.setTimeout(() => this.keepPopoverIn()),
 			...(secondZone && !this.phone ? { slotLabelContent: (a) => ({ domNodes: twoZones(a.text, a.date, this.calendar?.view.activeStart, secondZone) }) } : {}),
-			events: (range, done) => {
-				const shown = this.plugin.store.events(range.start, range.end);
-				const room = roomBelow(shown);
-				done(shown.map((e) => ({ ...this.toInput(e), room: room(e) })));
-			},
 			eventContent: (a) => {
 				const e = a.event.extendedProps.source as CalEvent | undefined;
 				return { domNodes: eventText(a, e && this.isTask(e) ? (x, done) => this.setDone(x, done) : undefined) };
@@ -409,6 +419,10 @@ export class CalendarView extends ItemView {
 				if (mark) this.emptyMenu(mark, { start, allDay }, make);
 				else make();
 			},
+			eventDragStart: () => void (this.moving = true),
+			eventResizeStart: () => void (this.moving = true),
+			eventDragStop: () => this.letGo(),
+			eventResizeStop: () => this.letGo(),
 			eventDrop: ({ event }) => this.dragged(event.extendedProps.source as CalEvent, event.start as Date, event.allDay),
 			eventResize: ({ event }) => this.resized(event.extendedProps.source as CalEvent, event.start as Date, event.end as Date),
 		};
@@ -421,7 +435,7 @@ export class CalendarView extends ItemView {
 	private toInput(e: CalEvent): EventInput {
 		const past = isPast(e);
 		return {
-			id: `${e.calendarId}/${e.id}`,
+			id: keyOf(e),
 			title: e.title,
 			start: e.start,
 			end: e.end,
@@ -446,6 +460,7 @@ export class CalendarView extends ItemView {
 			window.setTimeout(() => this.calendar && this.onDates());
 			return;
 		}
+		this.draw();
 		if (calendar.view.type !== this.measured && this.slider) {
 			this.measured = calendar.view.type;
 			// Runs once the new view is drawn, before the screen shows it.
@@ -471,27 +486,48 @@ export class CalendarView extends ItemView {
 		this.soon = window.setTimeout(() => this.refresh(), 250);
 	}
 
-	/** Shows what the store holds now. The grid is redrawn only when its events changed. */
+	/** Draws the events that are new or different. The others stay as they are, so nothing flickers. */
+	private draw(): void {
+		const calendar = this.calendar;
+		// Drawing an event again would take it away from under the pointer or its menu, so that waits.
+		if (!calendar || this.closeMenu || this.moving) return;
+		// Days just out of sight are drawn too, so turning a page finds them there.
+		const { activeStart, activeEnd } = calendar.view;
+		const events = this.store.events(addDays(activeStart, -SPARE_DAYS), addDays(activeEnd, SPARE_DAYS));
+		const room = roomBelow(events);
+		const next = new Map(events.map((e) => {
+			const input: EventInput = { ...this.toInput(e), room: room(e) };
+			return [keyOf(e), { input, text: JSON.stringify(input) }];
+		}));
+		const old = [...this.drawn].filter(([key, text]) => next.get(key)?.text !== text).map(([key]) => key);
+		const fresh = [...next].filter(([key, { text }]) => this.drawn.get(key) !== text);
+		if (!old.length && !fresh.length) return;
+		calendar.batchRendering(() => {
+			if (fresh.length + old.length > MANY) {
+				// All at once is quicker than one by one.
+				for (const s of calendar.getEventSources()) s.remove();
+				calendar.removeAllEvents();
+				calendar.addEventSource([...next.values()].map((x) => x.input));
+				return;
+			}
+			for (const key of old) calendar.getEventById(key)?.remove();
+			for (const [, { input }] of fresh) calendar.addEvent(input);
+		});
+		this.drawn = new Map([...next].map(([key, { text }]) => [key, text]));
+		this.slider?.redrawn();
+	}
+
+	private letGo(): void {
+		this.moving = false;
+		// After the drop itself, which comes next.
+		window.setTimeout(() => this.update());
+	}
+
+	/** Shows what the store holds now. */
 	private update(): void {
 		const { store } = this.plugin;
-		const calendar = this.calendar;
-		if (!calendar) return;
-		const events = store.events(calendar.view.activeStart, calendar.view.activeEnd);
-		const signature = JSON.stringify([
-			events,
-			// Events turn gray as they end.
-			events.filter(isPast).length,
-			store.calendars.map((c) => [c.id, c.color]),
-			this.selected && [this.selected.calendarId, this.selected.id],
-			this.clip?.cut && [this.clip.event.calendarId, this.clip.event.id],
-			store.offline,
-		]);
-		// Drawing again would take the event away from under its menu, so that waits until the menu closes.
-		if (signature !== this.shown && !this.closeMenu) {
-			this.shown = signature;
-			calendar.refetchEvents();
-			this.slider?.redrawn();
-		}
+		if (!this.calendar) return;
+		this.draw();
 		this.renderStatus();
 		renderCalendarList(this.els.calendars, this);
 		if (this.selected && !this.form) {
@@ -668,51 +704,79 @@ export class CalendarView extends ItemView {
 
 	// ---- Changing events ----
 
-	/** Makes a change and says how it went. Returns null if nothing was changed. */
-	private async act(action: () => Promise<Done>): Promise<Done | null> {
+	/** Makes a change and says how it went. Returns null if nothing was changed. `early` shows it while it waits for its turn. */
+	private async act(action: () => Promise<Done>, early?: Alter): Promise<Done | null> {
+		const shown = early && this.store.preview(early, [], true);
 		try {
-			const done = await this.plugin.inTurn(action);
+			const done = await this.plugin.make(action);
 			if (done.text) this.say(done);
 			return done;
 		} catch (e) {
 			if (!(e instanceof Cancelled)) new Notice(reason(e), 10_000);
 			return null;
 		} finally {
-			// Puts back anything dragged that wasn't saved.
-			this.shown = '';
+			shown?.drop();
 			this.update();
 		}
 	}
 
-	private say({ text, undo }: Done): void {
-		if (!undo) {
-			new Notice(text);
+	private say(done: Done): void {
+		this.hush();
+		const undo = (parent: HTMLElement | DocumentFragment) => parent.createEl('button', { text: 'Undo', cls: 'daycal-undo' }).addEventListener('click', () => this.takeBack(done));
+		if (this.phone) {
+			const words = createFragment();
+			words.createSpan({ text: `${done.text} ` });
+			if (done.undo) undo(words);
+			const notice = new Notice(words, done.undo ? UNDO_MS : undefined);
+			this.hush = () => notice.hide();
 			return;
 		}
-		const words = createFragment();
-		words.createSpan({ text: `${text} ` });
-		const back = (this.undo = () => {
-			if (this.undo === back) this.undo = null;
-			void this.act(async () => {
-				await undo();
-				return { text: 'Undone.' };
-			}).then((done) => {
-				const e = this.selected;
-				if (done && e && !this.store.all().some((x) => x.id === e.id && x.calendarId === e.calendarId)) this.forget();
-			});
+		// Obsidian's own messages would lie over the buttons at the top right.
+		const el = this.contentEl.createDiv({ cls: 'daycal-toast', attr: { role: 'status' } });
+		el.createSpan({ text: done.text });
+		if (done.undo) undo(el);
+		const timer = window.setTimeout(() => el.remove(), UNDO_MS);
+		this.hush = () => {
+			window.clearTimeout(timer);
+			el.remove();
+		};
+	}
+
+	/** Takes back one change, or the last one. */
+	private takeBack(one?: Done): void {
+		const { undos } = this.plugin;
+		void this.act(async () => {
+			const done = one ?? undos[undos.length - 1];
+			const at = done ? undos.indexOf(done) : -1;
+			if (!done || at < 0) return { text: one ? 'This was already undone.' : 'Nothing to undo.' };
+			undos.splice(at, 1);
+			try {
+				await done.undo?.();
+			} catch (e) {
+				// Nothing was sent, so it can be tried again.
+				if (describe(e).kind === 'offline') undos.push(done);
+				throw e;
+			}
+			return { text: 'Undone.' };
+		}).then((done) => {
+			const e = this.selected;
+			if (done && e && !this.store.all().some((x) => isSame(x, e))) this.forget();
 		});
-		words.createEl('button', { text: 'Undo', cls: 'daycal-undo' }).addEventListener('click', back);
-		new Notice(words, UNDO_MS);
 	}
 
 	/** An event's newest version, after any change made just before this one. */
 	private latest(e: CalEvent): CalEvent {
-		return this.store.all().find((x) => x.id === e.id && x.calendarId === e.calendarId) ?? e;
+		return this.store.all(true).find((x) => isSame(x, e)) ?? e;
 	}
 
 	private async change(e: CalEvent, change: Change): Promise<void> {
 		const open = this.isOpen(e);
-		const done = await this.act(() => this.changes.change(this.latest(e), change, askIn(this.app)));
+		// The grid has already moved a dragged event by itself, so it's drawn again either way.
+		if (change.when) this.drawn.set(keyOf(e), '');
+		const done = await this.act(
+			() => this.changes.change(this.latest(e), change, askIn(this.app)),
+			(x) => (isSame(x, e) ? { ...x, ...preview(change, x), ...(change.calendarId && !x.seriesId ? { calendarId: change.calendarId } : {}) } : x),
+		);
 		if (!open || this.form || !this.isOpen(e)) return;
 		if (done) this.follow(done);
 		// The calendar list goes back to the calendar the event is still in.
@@ -759,7 +823,13 @@ export class CalendarView extends ItemView {
 		// For a repeating event, choosing which dates is the check.
 		const repeats = !!e.seriesId && this.changes.of(e)?.kind !== 'create';
 		if ((!repeats || this.store.offline) && !(await choose(this.app, repeats ? 'Delete this date only?' : 'Delete this event?', `${e.title}, ${formatWhen(e)}`, [{ label: 'Delete', value: true, style: 'mod-warning' }]))) return;
-		if ((await this.act(() => this.changes.remove(this.latest(e), askIn(this.app)))) && this.isOpen(e)) this.forget();
+		const remove = () => this.changes.remove(this.latest(e), askIn(this.app));
+		if (repeats && !this.store.offline) {
+			if ((await this.act(remove)) && this.isOpen(e)) this.forget();
+			return;
+		}
+		if (this.isOpen(e)) this.forget();
+		await this.act(remove, (x) => (isSame(x, e) ? null : x));
 	}
 
 	// ---- Cut, copy and paste ----
@@ -845,7 +915,7 @@ export class CalendarView extends ItemView {
 		await this.act(async () => {
 			const saved = await this.changes.create(into, id, { fields: copiedFields(e, await loading), when }, askIn(this.app));
 			const text = `${done}${e.guests?.length ? ' without its guests' : ''}${into === e.calendarId ? '' : ` in ${this.store.calendars.find((c) => c.id === into)?.name}`}.`;
-			return { ...saved, text, undo: () => this.changes.uncreate(saved.event as CalEvent) };
+			return { ...saved, text };
 		});
 	}
 
@@ -882,7 +952,7 @@ export class CalendarView extends ItemView {
 		const id = newEventId();
 		this.openForm({ calendarId, when: when ?? nextHour(this.near()) }, async (change) => {
 			const into = change.calendarId as string;
-			const done = await this.plugin.inTurn(() => this.changes.create(into, id, change, askIn(this.app)));
+			const done = await this.plugin.make(() => this.changes.create(into, id, change, askIn(this.app)));
 			this.app.saveLocalStorage(SAVED_CALENDAR, into);
 			return done;
 		});
@@ -941,7 +1011,7 @@ export class CalendarView extends ItemView {
 		const form = this.openForm(input, async (change) => {
 			const locked = this.store.locked(shown);
 			if (locked) throw new Error(locked);
-			return this.plugin.inTurn(() => this.changes.change(shown, change, askIn(this.app)));
+			return this.plugin.make(() => this.changes.change(shown, change, askIn(this.app)));
 		});
 		if (field) form.focus(field, spot);
 	}

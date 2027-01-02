@@ -6,7 +6,7 @@ import { addDays, formatWhen, webUrl } from './data/model';
 import { EventStore } from './data/store';
 import { readDevice, saveDevice } from './device';
 import { Auth, PROTOCOL } from './google/auth';
-import { Editor } from './google/edit';
+import { type Done, Editor } from './google/edit';
 import { GoogleCalendar } from './google/google';
 import { Dav, ICloudAuth } from './icloud/dav';
 import { ICloudCalendar } from './icloud/icloud';
@@ -28,6 +28,7 @@ const REMIND_MS = 20_000;
 /** How often the next four weeks are fetched even when the calendar isn't on screen. Google allows reminders that far ahead. */
 const AHEAD_MS = 10 * 60_000;
 const AHEAD_DAYS = 28;
+const MAX_UNDO = 50;
 
 export default class DayCal extends Plugin {
 	auth!: Auth;
@@ -132,12 +133,23 @@ export default class DayCal extends Plugin {
 		this.registerObsidianProtocolHandler(PROTOCOL, (data) => new ConnectModal(this, data.code ?? '').open());
 	}
 
+	/** The changes made since the app was opened that can be taken back, newest last. */
+	readonly undos: Done[] = [];
 	private line: Promise<unknown> = Promise.resolve();
 	/** Makes one change at a time, so each starts from what the last one left. */
 	inTurn<T>(action: () => Promise<T>): Promise<T> {
 		const next = this.line.then(action);
 		this.line = next.catch(() => {});
 		return next;
+	}
+
+	/** Makes a change in turn, and remembers how to take it back. */
+	make(action: () => Promise<Done>): Promise<Done> {
+		return this.inTurn(async () => {
+			const done = await action();
+			if (done.undo && this.undos.push(done) > MAX_UNDO) this.undos.shift();
+			return done;
+		});
 	}
 
 	/** Sends the changes that were made without internet. Runs every minute and when the connection comes back. */

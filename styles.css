@@ -528,7 +528,7 @@ button.daycal-plain {
 }
 
 /* A page that was let go slides into place. */
-.daycal .is-settling {
+.daycal .is-settling:not(.is-sliding) {
 	transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -985,6 +985,36 @@ a.daycal-join {
 }
 button.daycal-undo {
 	margin-left: 8px;
+}
+.daycal-toast {
+	position: absolute;
+	z-index: 20;
+	bottom: 20px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	max-width: min(440px, calc(100% - 32px));
+	padding: 8px 8px 8px 14px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	animation: daycal-toast 160ms ease-out;
+}
+.daycal-toast > span:only-child {
+	padding-right: 6px;
+}
+@keyframes daycal-toast {
+	from {
+		opacity: 0;
+		translate: 0 6px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.daycal-toast {
+		animation: none;
+	}
 }
 
 .daycal-form {

@@ -19,6 +19,9 @@ const AHEAD_MS = 800 * DAY;
 export class ICloudCalendar implements Omit<Service, 'move'> {
 	private whole = new Map<string, { at: number; files: Promise<EventFile[]> }>();
 
+	/** Files of events deleted since the app was opened. iCloud's server has no way to ask for them again. */
+	private removed = new Map<string, EventFile>();
+
 	constructor(private dav: Dav) {}
 
 	async calendars(): Promise<CalendarEntry[]> {
@@ -143,8 +146,10 @@ export class ICloudCalendar implements Omit<Service, 'move'> {
 		if (file.fixed) throw new Error(file.fixed);
 		if (etag && etag !== file.etag) throw icloudError(412);
 		try {
-			if (id === file.id) await this.write(calendarId, () => this.dav.remove(nameOf(calendarId), id, file.etag));
-			else if (file.find(id)) {
+			if (id === file.id) {
+				this.removed.set(`${calendarId}/${id}`, file);
+				await this.write(calendarId, () => this.dav.remove(nameOf(calendarId), id, file.etag));
+			} else if (file.find(id)) {
 				file.skip(id);
 				await this.write(calendarId, () => this.dav.put(nameOf(calendarId), file.id, file.toString(), file.etag));
 			}
@@ -155,6 +160,16 @@ export class ICloudCalendar implements Omit<Service, 'move'> {
 			if (e.retried && e.status === 412 && !(await this.file(calendarId, id).then((f) => f.find(id), () => null))) return;
 			throw e;
 		}
+	}
+
+	/** Brings back a deleted event as it was, or a deleted date of a series as the series has it. */
+	async revive(calendarId: string, id: string): Promise<GoogleEvent> {
+		const whole = this.removed.get(`${calendarId}/${id}`);
+		if (whole) return this.add(calendarId, whole, {});
+		const file = await this.file(calendarId, id);
+		if (!file.unskip(id)) throw icloudError(404);
+		await this.write(calendarId, () => this.dav.put(nameOf(calendarId), file.id, file.toString(), file.etag));
+		return this.saved(calendarId, file, id);
 	}
 
 	/** Every change goes through here, so a calendar outside the allowlist can never be written to. */

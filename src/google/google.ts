@@ -192,6 +192,13 @@ export class GoogleCalendar {
 		}
 	}
 
+	/** Brings back a deleted event, or a deleted date of a series. Google keeps those for a while, marked as cancelled. */
+	async revive(calendarId: string, id: string, send: Send): Promise<GoogleEvent> {
+		const now = await this.patch(calendarId, id, { status: 'confirmed' }, undefined, send);
+		if (now.status === 'cancelled') throw new Error('Google didn\'t bring this event back. Look in the trash in Google Calendar.');
+		return now;
+	}
+
 	async move(calendarId: string, id: string, to: string, send: Send): Promise<GoogleEvent> {
 		check(to);
 		try {
