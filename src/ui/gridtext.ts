@@ -1,5 +1,5 @@
 import type { EventContentArg } from '@fullcalendar/core';
-import { type CalEvent, format } from '../data/model';
+import { type CalEvent, format, toDate } from '../data/model';
 
 /** What an event says on the grid. */
 export function eventText(a: EventContentArg, tick?: (e: CalEvent, done: boolean) => void): Node[] {
@@ -54,3 +54,16 @@ export function twoZones(text: string, slot: Date, first: Date | undefined, zone
 }
 const offsetHasMinutes = (at: Date, zone: string) =>
 	Number(at.toLocaleTimeString('en-US', { minute: 'numeric', timeZone: zone })) !== at.getMinutes();
+
+/** How long an event lasts, in minutes. */
+export const minutes = (start: string, end: string): number => Math.round((+toDate(end) - +toDate(start)) / 60_000);
+
+/** Gives the minutes from an event's start to the next event that begins once it's over. */
+export function roomBelow(shown: CalEvent[]): (e: CalEvent) => number {
+	const starts = shown.filter((e) => !e.allDay).map((e) => +toDate(e.start)).sort((a, b) => a - b);
+	return (e) => {
+		const from = +toDate(e.start), until = +toDate(e.end);
+		const next = starts.find((t) => t >= until && t > from);
+		return next === undefined ? 1440 : Math.min(1440, (next - from) / 60_000);
+	};
+}

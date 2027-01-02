@@ -117,7 +117,7 @@ export class GoogleCalendar {
 		const dated = await mapLimit(series, 4, async (e) => {
 			const path = `/${encodeURIComponent(e.id)}/instances`;
 			const next = toEvents(calendarId, [await this.page(calendarId, path, { timeMin: now.toISOString(), maxResults: '10' })]);
-			if (next.length) return next.sort((a, b) => +toDate(a.start) - +toDate(b.start))[0] as CalEvent;
+			if (next.length) return next.sort((a, b) => +toDate(a.start) - +toDate(b.start))[0];
 			const past = toEvents(calendarId, await this.pages(calendarId, path, { timeMax: now.toISOString() }));
 			return past.sort((a, b) => +toDate(b.start) - +toDate(a.start))[0];
 		});

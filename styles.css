@@ -194,8 +194,8 @@ button.daycal-plain {
 .daycal button.daycal-day.is-outside {
 	color: var(--text-faint);
 }
-.daycal-day.is-on {
-	background: var(--background-modifier-hover) !important;
+.daycal button.daycal-day.is-on {
+	background: var(--background-modifier-hover);
 }
 .daycal-day.is-today > span {
 	font-weight: var(--font-semibold);
@@ -492,6 +492,22 @@ button.daycal-plain {
 	max-width: 280px;
 }
 
+/* A short event is made taller so its title can be read, but never past the start of the next one. */
+.daycal .fc .fc-timegrid-event {
+	--daycal-minute: calc(var(--daycal-slot, 24px) / 30);
+	--daycal-tall: max(var(--daycal-minutes, 30) * var(--daycal-minute), min(20px, var(--daycal-room, 30) * var(--daycal-minute)));
+	min-height: min(20px, var(--daycal-tall));
+}
+.daycal .fc .fc-timegrid-event-short .fc-event-main {
+	padding-block: clamp(0px, (var(--daycal-tall) - 16px) / 2, 1px);
+	font-size: clamp(6px, var(--daycal-tall) - 2px, var(--font-ui-smaller));
+}
+.daycal .fc .fc-timegrid-event-short .daycal-title,
+.daycal .fc .fc-timegrid-event-short .daycal-time {
+	font-size: inherit;
+	line-height: min(1.3em, var(--daycal-tall));
+}
+
 /* Both edges can be pulled, over more than the thin line that shows. */
 .daycal .fc .fc-timegrid-event .fc-event-resizer {
 	height: 8px;
@@ -507,12 +523,13 @@ button.daycal-plain {
 	height: 6px;
 }
 
+.daycal .fc .fc-event.is-new {
+	--daycal-color: var(--interactive-accent);
+}
+
 /* A page that was let go slides into place. */
 .daycal .is-settling {
 	transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
-}
-textarea.is-measured {
-	height: auto !important;
 }
 
 /* An event that is held, and the menu above it */
@@ -525,7 +542,7 @@ textarea.is-measured {
 	background: color-mix(in srgb, var(--daycal-color, gray) 34%, var(--background-primary));
 }
 .daycal .fc .fc-event::after {
-	background: none !important;
+	background: none;
 }
 /* FullCalendar lays these over an event that has the focus, where they would catch presses on a task's box. */
 .daycal .fc .fc-event::after,
@@ -1209,10 +1226,10 @@ button.daycal-plus {
 }
 
 /* iPhone. Text under 16px makes iOS zoom in on a box. */
-.daycal-sheet input:not([type='checkbox']),
-.daycal-sheet textarea,
-.daycal-sheet select {
-	font-size: 16px !important;
+body .daycal-sheet.modal input:not([type='checkbox']),
+body .daycal-sheet.modal textarea,
+body .daycal-sheet.modal select {
+	font-size: 16px;
 }
 .daycal-sheet input:not([type='checkbox']),
 .daycal-sheet select,

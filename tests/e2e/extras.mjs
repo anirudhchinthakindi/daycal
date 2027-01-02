@@ -12,7 +12,7 @@ await grid('Club meeting').waitFor({ state: 'attached' }); await settle();
 await check('settings: task calendars, a booking page and reminders', async () => {
   await plugin((d) => d.openSettings()); await sleep(900);
   // On a computer, Obsidian opens its settings in a window of their own.
-  const win = phone ? page : page.context().pages().find((x) => x.url() === 'about:blank'); const box = win.locator('body'); const row = (name) => box.locator('.setting-item', { has: win.locator('.setting-item-name', { hasText: new RegExp(`^${name}$`) }) });
+  const win = phone ? page : (page.context().pages().find((x) => x.url() === 'about:blank') ?? page); const box = win.locator('body'); const row = (name) => box.locator('.setting-item', { has: win.locator('.setting-item-name', { hasText: new RegExp(`^${name}$`) }) });
   await row('Assignments').locator('.checkbox-container').click();
   await box.getByPlaceholder('Name').fill('Advising'); await box.getByPlaceholder('https://calendar.app.google/…').fill('https://example.com/x'); await row('Add a booking page').getByRole('button').click(); await sleep(300);
   is((await plugin((d) => d.settings.bookingPages)).length, 0);
@@ -27,6 +27,20 @@ await check('a task on the grid is ticked without opening it', async () => {
   if (phone) await touch([at]); else await page.mouse.click(...at);
   await settle(); is(await done('Problem set 3'), '1'); is(await page.locator(`${area}.is-open, .daycal-sheet`).count(), 0);
   is(await grid('Problem set 3').evaluate((x) => x.classList.contains('is-done')), true); await shot('ticked'); is(await mail(), 0);
+});
+await check('events that only touch are stacked, and ones that overlap sit side by side', async () => {
+  await p(() => {
+    const at = (time) => { const [h, m] = time.split(':'); return { dateTime: new Date(new Date().setHours(h, m, 0, 0)).toISOString() }; };
+    for (const [id, summary, from, to] of [['b1', 'Check water', '11:00', '11:15'], ['b2', 'Figure out trip', '11:15', '11:30'], ['b3', 'Quick call', '11:30', '11:35'], ['b4', 'First half', '12:00', '12:30'], ['b5', 'Second half', '12:15', '12:45']])
+      window.net.cal.add('events', { id, summary, start: at(from), end: at(to) });
+    window.app.workspace.getLeavesOfType('daycal')[0].view.refresh();
+  }); await settle(); await scrollTo('10:30'); await shot('back-to-back');
+  const [water, trip, call, one, two] = await Promise.all(['Check water', 'Figure out trip', 'Quick call', 'First half', 'Second half'].map((t) => grid(t).boundingBox()));
+  const stacked = (a, b) => Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1 && a.y + a.height <= b.y + 0.6;
+  is([stacked(water, trip), stacked(trip, call)], [true, true], JSON.stringify([water, trip, call]));
+  is(Math.round(call.height), 20, 'a 5 minute event with room below'); is(one.x + one.width <= two.x + 0.6, true, 'side by side');
+  // The title has to fit in the height a quarter of an hour gets.
+  for (const t of ['Check water', 'Quick call']) is(await grid(t).evaluate((x) => { const r = x.getBoundingClientRect(), s = x.querySelector('.daycal-title').getBoundingClientRect(); return s.top >= r.top - 0.6 && s.bottom <= r.bottom + 0.6; }), true, `${t} is cut off`);
 });
 await check('the event shows the same box, and clearing it works there', async () => {
   await grid('Problem set 3').click({ position: { x: 70, y: 8 } }); const box = page.locator(`${area} .daycal-done-row input`); is(await box.isChecked(), true); await shot('event');

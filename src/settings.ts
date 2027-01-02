@@ -1,4 +1,4 @@
-import { Notice, Platform, PluginSettingTab, Setting } from 'obsidian';
+import { Notice, Platform, PluginSettingTab, requireApiVersion, Setting } from 'obsidian';
 import { BOOKING_HELP, bookingUrl, type BookingPage, readBookingPages } from './data/booking';
 import { dayKey } from './data/model';
 import { readTaskCalendars, type TaskCalendars } from './data/tasks';
@@ -52,6 +52,30 @@ export function readSettings(data: unknown): Settings {
 	return out;
 }
 
+/** One row of the settings, in the form Obsidian 1.13 and later draw and search by themselves. */
+type Row = {
+	/** Tells apart rows that could share a name. */
+	id?: string;
+	name: string;
+	desc?: string | DocumentFragment;
+	searchable?: boolean;
+} & ({ render: (setting: Setting) => void } | { render?: undefined });
+interface Group {
+	type: 'group';
+	heading: string;
+	items: Row[];
+}
+const group = (heading: string, items: Row[]): Group => ({ type: 'group', heading, items: items.map(quiet) });
+/** Obsidian calls whatever `render` returns when the row goes away, so it has to return nothing. */
+const quiet = (row: Row): Row => {
+	const { render } = row;
+	return render ? { ...row, render: (s) => void render(s) } : row;
+};
+const bullets = (lines: string[]): DocumentFragment => createFragment((f) => {
+	const list = f.createEl('ul', { cls: 'daycal-checks' });
+	for (const text of lines) list.createEl('li', { text });
+});
+
 /** The settings tab: signing in, and the person's preferences. */
 export class SettingsTab extends PluginSettingTab {
 	icon = ICON;
@@ -67,102 +91,119 @@ export class SettingsTab extends PluginSettingTab {
 		super(plugin.app, plugin);
 	}
 
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
+	getSettingDefinitions(): (Row | Group)[] {
 		const login = this.plugin.auth.login;
-		if (login) this.showConnected(login.signedInAt, login.expiresAt);
-		else if (Platform.isDesktopApp) this.showSignIn();
-		else this.showPaste();
-		containerEl.createEl('p', { text: this.status, attr: { role: 'status' } });
-		if (this.results.length) {
-			const list = containerEl.createEl('ul', { cls: 'daycal-checks' });
-			for (const r of this.results) list.createEl('li', { text: `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}` });
-		}
-		if (login) this.showICloud();
-		this.showPreferences();
-		this.showReminders();
-		if (login) this.showOutside();
-		if (login) this.showTasks();
-		this.showBooking();
-		this.showNotes();
-		if (login && this.calendars.length) {
-			new Setting(containerEl).setName(`Your calendars (${this.calendars.length})`).setHeading();
-			const list = containerEl.createEl('ul');
-			for (const c of this.calendars) list.createEl('li', { text: `${c.name}${c.canEdit ? '' : ' (view only)'}` });
+		return [
+			...(login ? this.connected(login.signedInAt, login.expiresAt) : [...(Platform.isDesktopApp ? this.signIn() : []), this.paste()]).map(quiet),
+			...(this.status ? [{ id: 'status', name: '', desc: this.status, searchable: false, render: (s: Setting) => void s.descEl.setAttr('role', 'status') }] : []),
+			...(this.results.length ? [{ id: 'results', name: '', desc: bullets(this.results.map((r) => `${r.problem ? 'Failed' : 'Passed'}: ${r.name}${r.problem ? `. ${r.problem}` : ''}`)), searchable: false }] : []),
+			...(login ? [group('iCloud calendars', this.icloud())] : []),
+			...(Platform.isMobile ? [quiet(this.shortcut())] : []),
+			group('View', this.preferences()),
+			group('Reminders', [this.reminders()]),
+			...(login ? [group('Outside the calendar', this.outside()), group('Tasks', this.tasks())] : []),
+			group('Booking pages', this.booking()),
+			group('Event notes', this.notes()),
+			...(login && this.calendars.length
+				? [group('Your calendars', [{ name: `${this.calendars.length} found`, searchable: false, desc: bullets(this.calendars.map((c) => `${c.name}${c.canEdit ? '' : ' (view only)'}`)) }])]
+				: []),
+		];
+	}
+
+	/** Only Obsidian older than 1.13 calls this. It draws the same rows. */
+	display(): void {
+		this.draw();
+	}
+
+	private draw(): void {
+		const el = this.containerEl;
+		el.empty();
+		const row = ({ name, desc, render }: Row) => {
+			const setting = new Setting(el).setName(name);
+			if (desc) setting.setDesc(desc);
+			render?.(setting);
+		};
+		for (const item of this.getSettingDefinitions()) {
+			if (!('items' in item)) row(item);
+			else {
+				new Setting(el).setName(item.heading).setHeading();
+				item.items.forEach(row);
+			}
 		}
 	}
 
-	private showICloud(): void {
+	private refresh(): void {
+		if (requireApiVersion('1.13.0')) this.update();
+		else this.draw();
+	}
+
+	private icloud(): Row[] {
 		const { plugin } = this;
-		const el = this.containerEl;
 		const apple = plugin.icloud.login;
-		new Setting(el).setName('iCloud calendars').setHeading();
 		if (apple) {
 			const test = plugin.store.calendars.find((c) => isICloud(c.id) && c.canEdit && c.name.replace(' (iCloud)', '') === TEST_NAME);
-			if (test)
-				new Setting(el)
-					.setName('iCloud editing checks')
-					.setDesc(`Creates, changes and deletes its own events in your iCloud calendar "${TEST_NAME}", and nowhere else. Takes about a minute.`)
-					.addButton((b) =>
-						b.setButtonText('Run checks').setDisabled(this.busy).onClick(() => {
-							this.results = [];
-							void this.run('Checking…', async () => {
-								const status = this.containerEl.querySelector('[role=status]');
-								this.results = await plugin.inTurn(() => icloudChecks(plugin.google, plugin.editor, test.id, (name) => status?.setText(`Checking: ${name}…`)));
-								return `${this.results.filter((r) => !r.problem).length} of ${this.results.length} iCloud checks passed.`;
-							});
-						}),
-					);
-			new Setting(el)
-				.setName('Connected to iCloud')
-				.setDesc(`As ${apple.email}, on this device only.`)
-				.addButton((b) =>
-					b.setButtonText('Disconnect').onClick(async () => {
-						const left = plugin.changes.waiting.filter((w) => isICloud(w.base.calendarId));
-						if (left.length && !(await choose(this.app, 'Disconnect anyway?', `${left.length === 1 ? '1 change to iCloud hasn\'t' : `${left.length} changes to iCloud haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
-						for (const w of left) plugin.changes.discard(w);
-						this.useICloud(null);
-						this.status = 'iCloud disconnected.';
-						this.display();
-					}),
-				);
-			return;
+			return [
+				...(test
+					? [this.checks('iCloud editing checks', `Creates, changes and deletes its own events in your iCloud calendar "${TEST_NAME}", and nowhere else. Takes about a minute.`, 'iCloud', (say) => icloudChecks(plugin.google, plugin.editor, test.id, say))]
+					: []),
+				{
+					name: 'Connected to iCloud',
+					desc: `As ${apple.email}, on this device only.`,
+					render: (s) =>
+						s.addButton((b) =>
+							b.setButtonText('Disconnect').onClick(async () => {
+								const left = plugin.changes.waiting.filter((w) => isICloud(w.base.calendarId));
+								if (left.length && !(await choose(this.app, 'Disconnect anyway?', `${left.length === 1 ? '1 change to iCloud hasn\'t' : `${left.length} changes to iCloud haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
+								for (const w of left) plugin.changes.discard(w);
+								this.useICloud(null);
+								this.status = 'iCloud disconnected.';
+								this.refresh();
+							}),
+						),
+				},
+			];
 		}
 		const help = createFragment();
 		help.appendText('Shows your iCloud calendars next to Google\'s. This needs an app-specific password, which you make at account.apple.com and can take back there. Never enter your Apple account\'s own password. ');
 		help.createEl('a', { text: 'How to make one', href: PASSWORD_HELP });
 		let email = '', password = '';
-		new Setting(el).setDesc(help);
-		new Setting(el).setName('Apple account email').addText((t) => {
-			t.inputEl.type = 'email';
-			t.onChange((v) => (email = v.trim()));
-		});
-		new Setting(el)
-			.setName('App-specific password')
-			.setDesc('Kept in this device\'s Obsidian secret storage, not in your vault. Enter it on each device.')
-			.addText((t) => {
-				t.inputEl.type = 'password';
-				t.setPlaceholder('xxxx-xxxx-xxxx-xxxx').onChange((v) => (password = v.trim()));
-			})
-			.addButton((b) =>
-				b.setButtonText('Connect').setCta().setDisabled(this.busy).onClick(() =>
-					this.run('Connecting to iCloud…', async () => {
-						if (!email || !password) throw new Error('Enter the email and the password first.');
-						// Apple shows these as four groups of four letters. Anything else is likely the account's own password.
-						if (!/^[a-z]{4}(-?[a-z]{4}){3}$/i.test(password)) throw new Error('That doesn\'t look like an app-specific password. It has 16 letters, such as xxxx-xxxx-xxxx-xxxx. Don\'t use your Apple account\'s own password here.');
-						this.useICloud({ email, password });
-						try {
-							const found = await plugin.google.icloud.calendars();
-							plugin.rebuild();
-							return `Connected to iCloud. ${found.length === 1 ? '1 calendar' : `${found.length} calendars`} found.`;
-						} catch (e) {
-							this.useICloud(null);
-							throw e;
-						}
+		const connect = () =>
+			this.run('Connecting to iCloud…', async () => {
+				if (!email || !password) throw new Error('Enter the email and the password first.');
+				// Apple shows these as four groups of four letters. Anything else is likely the account's own password.
+				if (!/^[a-z]{4}(-?[a-z]{4}){3}$/i.test(password)) throw new Error('That doesn\'t look like an app-specific password. It has 16 letters, such as xxxx-xxxx-xxxx-xxxx. Don\'t use your Apple account\'s own password here.');
+				this.useICloud({ email, password });
+				try {
+					const found = await plugin.google.icloud.calendars();
+					plugin.rebuild();
+					return `Connected to iCloud. ${found.length === 1 ? '1 calendar' : `${found.length} calendars`} found.`;
+				} catch (e) {
+					this.useICloud(null);
+					throw e;
+				}
+			});
+		return [
+			{ name: 'Before you connect', desc: help },
+			{
+				name: 'Apple account email',
+				render: (s) =>
+					s.addText((t) => {
+						t.inputEl.type = 'email';
+						t.onChange((v) => (email = v.trim()));
 					}),
-				),
-			);
+			},
+			{
+				name: 'App-specific password',
+				desc: 'Kept in this device\'s Obsidian secret storage, not in your vault. Enter it on each device.',
+				render: (s) =>
+					s
+						.addText((t) => {
+							t.inputEl.type = 'password';
+							t.setPlaceholder('xxxx-xxxx-xxxx-xxxx').onChange((v) => (password = v.trim()));
+						})
+						.addButton((b) => b.setButtonText('Connect').setCta().setDisabled(this.busy).onClick(connect)),
+			},
+		];
 	}
 
 	private useICloud(login: ICloudLogin | null): void {
@@ -171,137 +212,169 @@ export class SettingsTab extends PluginSettingTab {
 		if (!login) this.plugin.rebuild();
 	}
 
-	private showPreferences(): void {
-		const { settings } = this.plugin;
-		if (Platform.isMobile)
-			new Setting(this.containerEl)
-				.setName('Home Screen shortcut')
-				.setDesc('Copies a link that opens your calendar. Use it with "Open URLs" in the Shortcuts app.')
-				.addButton((b) =>
+	/** A button that tries the editing for real, and says how it went. */
+	private checks(name: string, desc: string, kind: string, go: (say: (name: string) => void) => Promise<Result[]>): Row {
+		const start = () => {
+			this.results = [];
+			return this.run('Checking…', async () => {
+				this.results = await this.plugin.inTurn(() => go((step) => this.containerEl.querySelector('[role=status]')?.setText(`Checking: ${step}…`)));
+				return `${this.results.filter((r) => !r.problem).length} of ${this.results.length} ${kind} checks passed.`;
+			});
+		};
+		return { name, desc, render: (s) => s.addButton((b) => b.setButtonText('Run checks').setDisabled(this.busy).onClick(start)) };
+	}
+
+	private shortcut(): Row {
+		return {
+			name: 'Home Screen shortcut',
+			desc: 'Copies a link that opens your calendar. Use it with "Open URLs" in the Shortcuts app.',
+			render: (s) =>
+				s.addButton((b) =>
 					b.setButtonText('Copy link').onClick(async () => {
 						await navigator.clipboard.writeText(`obsidian://${PROTOCOL}-open?vault=${encodeURIComponent(this.app.vault.getName())}`);
 						new Notice('Link copied.');
 					}),
-				);
-		new Setting(this.containerEl).setName('View').setHeading();
-		new Setting(this.containerEl).setName('Week starts on').addDropdown((d) =>
-			d
-				.addOptions({ '1': 'Monday', '0': 'Sunday', '6': 'Saturday' })
-				.setValue(String(settings.weekStart))
-				.onChange((v) => {
-					settings.weekStart = Number(v);
-					void this.plugin.saveSettings();
-				}),
-		);
-		new Setting(this.containerEl)
-			.setName('Second time zone')
-			.setDesc('Adds a second hour column on the Mac.')
-			.addDropdown((d) => {
-				d.addOption('', 'None');
-				for (const zone of Intl.supportedValuesOf('timeZone')) d.addOption(zone, zone.replace(/_/g, ' '));
-				d.setValue(settings.secondZone).onChange((v) => {
-					settings.secondZone = v;
-					void this.plugin.saveSettings();
-				});
-			});
+				),
+		};
 	}
 
-	private showReminders(): void {
-		new Setting(this.containerEl).setName('Reminders').setHeading();
-		new Setting(this.containerEl)
-			.setName('Show reminders on this device')
-			.setDesc(
-				Platform.isMobile
-					? 'They show while Obsidian is open. iPhones pause apps in the background, so keep Google Calendar\'s own notifications on for the rest.'
-					: 'They show as notifications while Obsidian is running, even behind other windows. If none appear, allow notifications for Obsidian in System Settings.',
-			)
-			.addToggle((t) => t.setValue(readDevice(this.app).reminders).onChange((reminders) => saveDevice(this.app, { reminders })));
+	private preferences(): Row[] {
+		const { settings } = this.plugin;
+		return [
+			{
+				name: 'Week starts on',
+				render: (s) =>
+					s.addDropdown((d) =>
+						d
+							.addOptions({ '1': 'Monday', '0': 'Sunday', '6': 'Saturday' })
+							.setValue(String(settings.weekStart))
+							.onChange((v) => {
+								settings.weekStart = Number(v);
+								void this.plugin.saveSettings();
+							}),
+					),
+			},
+			{
+				name: 'Second time zone',
+				desc: 'Adds a second hour column on the Mac.',
+				render: (s) =>
+					s.addDropdown((d) => {
+						d.addOption('', 'None');
+						for (const zone of Intl.supportedValuesOf('timeZone')) d.addOption(zone, zone.replace(/_/g, ' '));
+						d.setValue(settings.secondZone).onChange((v) => {
+							settings.secondZone = v;
+							void this.plugin.saveSettings();
+						});
+					}),
+			},
+		];
 	}
 
-	private showOutside(): void {
+	private reminders(): Row {
+		return {
+			name: 'Show reminders on this device',
+			desc: Platform.isMobile
+				? 'They show while Obsidian is open. iPhones pause apps in the background, so keep Google Calendar\'s own notifications on for the rest.'
+				: 'They show as notifications while Obsidian is running, even behind other windows. If none appear, allow notifications for Obsidian in System Settings.',
+			render: (s) => s.addToggle((t) => t.setValue(readDevice(this.app).reminders).onChange((reminders) => saveDevice(this.app, { reminders }))),
+		};
+	}
+
+	private outside(): Row[] {
 		const set = (change: Partial<DeviceChoices>) => {
 			saveDevice(this.app, change);
 			// Something can stand in the way, which turns it off again.
 			void this.plugin.showOutside().then(() => {
-				if (change.agenda && !readDevice(this.app).agenda) this.display();
+				if (change.agenda && !readDevice(this.app).agenda) this.refresh();
 			});
 		};
-		const now = readDevice(this.app);
-		new Setting(this.containerEl).setName('Outside the calendar').setHeading();
-		if (hasMenuBar())
-			new Setting(this.containerEl)
-				.setName('Show the next event in the menu bar')
-				.setDesc('On this Mac, while an Obsidian window with this vault is open. Its menu lists today\'s events.')
-				.addToggle((t) => t.setValue(now.menuBar).onChange((menuBar) => set({ menuBar })));
-		new Setting(this.containerEl)
-			.setName('Keep an agenda note')
-			.setDesc(`Writes what's left of today and the next 6 days to the note "${this.plugin.agenda.path}" in your vault, for Obsidian's own "View note" widget on the Home Screen. Turn this on for one device only, or the copies could get in each other's way. It's updated while Obsidian is running on that device.`)
-			.addToggle((t) => t.setValue(now.agenda).onChange((agenda) => set({ agenda })));
+		const toggle = (key: 'menuBar' | 'agenda') => (s: Setting) => s.addToggle((t) => t.setValue(readDevice(this.app)[key]).onChange((on) => set({ [key]: on })));
+		return [
+			...(hasMenuBar()
+				? [{ name: 'Show the next event in the menu bar', desc: 'On this Mac, while an Obsidian window with this vault is open. Its menu lists today\'s events.', render: toggle('menuBar') }]
+				: []),
+			{
+				name: 'Keep an agenda note',
+				desc: `Writes what's left of today and the next 6 days to the note "${this.plugin.agenda.path}" in your vault, for Obsidian's own "View note" widget on the Home Screen. Turn this on for one device only, or the copies could get in each other's way. It's updated while Obsidian is running on that device.`,
+				render: toggle('agenda'),
+			},
+		];
 	}
 
-	private showTasks(): void {
+	private tasks(): Row[] {
 		const { settings, store } = this.plugin;
-		new Setting(this.containerEl).setName('Tasks').setDesc('Events in the calendars you turn on here get a checkbox, and show up in a list of tasks. Google Calendar doesn\'t show the checkbox.').setHeading();
-		for (const c of store.calendars.filter((x) => x.canEdit))
-			new Setting(this.containerEl).setName(c.name).addToggle((t) =>
-				t.setValue(c.id in settings.taskCalendars).onChange((on) => {
-					// Kept apart from the old object, which an open view may still be reading.
-					const { [c.id]: _, ...rest } = settings.taskCalendars;
-					settings.taskCalendars = on ? { ...rest, [c.id]: dayKey(new Date()) } : rest;
-					void this.plugin.saveSettings();
-				}),
-			);
+		return [
+			{ id: 'about-tasks', name: 'Calendars that hold tasks', desc: 'Events in the calendars you turn on here get a checkbox, and show up in a list of tasks. Google Calendar doesn\'t show the checkbox.' },
+			...store.calendars
+				.filter((x) => x.canEdit)
+				.map((c) => ({
+					id: c.id,
+					name: c.name,
+					render: (s: Setting) =>
+						s.addToggle((t) =>
+							t.setValue(c.id in settings.taskCalendars).onChange((on) => {
+								// Kept apart from the old object, which an open view may still be reading.
+								const { [c.id]: _, ...rest } = settings.taskCalendars;
+								settings.taskCalendars = on ? { ...rest, [c.id]: dayKey(new Date()) } : rest;
+								void this.plugin.saveSettings();
+							}),
+						),
+				})),
+		];
 	}
 
-	private showBooking(): void {
+	private booking(): Row[] {
 		const { settings } = this.plugin;
-		const el = this.containerEl;
 		const help = createFragment();
-		help.appendText('Pages where other people book time with you. Make one in Google Calendar, then paste its link here to copy it or add it to events. ');
+		help.appendText('A page where other people book time with you. Make one in Google Calendar, then paste its link here to copy it or add it to events. ');
 		help.createEl('a', { text: 'How to make one', href: BOOKING_HELP });
-		new Setting(el).setName('Booking pages').setDesc(help).setHeading();
 		const save = (pages: BookingPage[]) => {
 			settings.bookingPages = pages;
 			void this.plugin.saveSettings();
-			this.display();
+			this.refresh();
 		};
-		for (const page of settings.bookingPages)
-			new Setting(el)
-				.setName(page.name)
-				.setDesc(page.url)
-				.addExtraButton((b) => b.setIcon('trash-2').setTooltip(`Remove ${page.name}`).onClick(() => save(settings.bookingPages.filter((p) => p !== page))));
 		let name = '', url = '';
-		new Setting(el)
-			.setName('Add a booking page')
-			.addText((t) => t.setPlaceholder('Name').onChange((v) => (name = v.trim())))
-			.addText((t) => {
-				t.inputEl.type = 'url';
-				t.setPlaceholder('https://calendar.app.google/…').onChange((v) => (url = v));
-			})
-			.addButton((b) =>
-				b.setButtonText('Add').onClick(() => {
-					const good = bookingUrl(url);
-					if (!good) new Notice('That isn\'t a Google booking page link. It starts with calendar.app.google or calendar.google.com.');
-					else save([...settings.bookingPages.filter((p) => p.url !== good), { name: name || 'Booking page', url: good }]);
-				}),
-			);
+		return [
+			...settings.bookingPages.map((page) => ({
+				id: page.url,
+				name: page.name,
+				desc: page.url,
+				render: (s: Setting) => s.addExtraButton((b) => b.setIcon('trash-2').setTooltip(`Remove ${page.name}`).onClick(() => save(settings.bookingPages.filter((p) => p !== page)))),
+			})),
+			{
+				name: 'Add a booking page',
+				desc: help,
+				render: (s) =>
+					s
+						.addText((t) => t.setPlaceholder('Name').onChange((v) => (name = v.trim())))
+						.addText((t) => {
+							t.inputEl.type = 'url';
+							t.setPlaceholder('https://calendar.app.google/…').onChange((v) => (url = v));
+						})
+						.addButton((b) =>
+							b.setButtonText('Add').onClick(() => {
+								const good = bookingUrl(url);
+								if (!good) new Notice('That isn\'t a Google booking page link. It starts with calendar.app.google or calendar.google.com.');
+								else save([...settings.bookingPages.filter((p) => p.url !== good), { name: name || 'Booking page', url: good }]);
+							}),
+						),
+			},
+		];
 	}
 
-	private showNotes(): void {
+	private notes(): Row[] {
 		const { settings } = this.plugin;
-		const save = (key: 'noteFolder' | 'noteTemplate') => (v: string) => {
-			settings[key] = v.trim();
-			void this.plugin.saveData(settings);
-		};
-		new Setting(this.containerEl).setName('Event notes').setHeading();
-		new Setting(this.containerEl)
-			.setName('Folder for new notes')
-			.setDesc('Made the first time you create a note from an event.')
-			.addText((t) => t.setPlaceholder('Top of the vault').setValue(settings.noteFolder).onChange(save('noteFolder')));
-		new Setting(this.containerEl)
-			.setName('Template')
-			.setDesc('The path of a note to start from. {{title}}, {{date}} and {{time}} are filled in from the event.')
-			.addText((t) => t.setPlaceholder('None').setValue(settings.noteTemplate).onChange(save('noteTemplate')));
+		const text = (key: 'noteFolder' | 'noteTemplate', placeholder: string) => (s: Setting) =>
+			s.addText((t) =>
+				t.setPlaceholder(placeholder).setValue(settings[key]).onChange((v) => {
+					settings[key] = v.trim();
+					void this.plugin.saveData(settings);
+				}),
+			);
+		return [
+			{ name: 'Folder for new notes', desc: 'Made the first time you create a note from an event.', render: text('noteFolder', 'Top of the vault') },
+			{ name: 'Template', desc: 'The path of a note to start from. {{title}}, {{date}} and {{time}} are filled in from the event.', render: text('noteTemplate', 'None') },
+		];
 	}
 
 	hide(): void {
@@ -310,111 +383,85 @@ export class SettingsTab extends PluginSettingTab {
 		super.hide();
 	}
 
-	private showSignIn(): void {
-		new Setting(this.containerEl).setName('Client ID').addText((t) =>
-			t.setValue(this.clientId).onChange((v) => {
-				this.clientId = v.trim();
-			}),
-		);
-		new Setting(this.containerEl)
-			.setName('Client secret')
-			.setDesc('Kept in this Mac\'s Obsidian secret storage, not in your vault.')
-			.addText((t) => {
-				t.inputEl.type = 'password';
-				t.setValue(this.clientSecret).onChange((v) => {
-					this.clientSecret = v.trim();
-				});
+	private signIn(): Row[] {
+		const signIn = () =>
+			this.run('Finish signing in in your browser…', async () => {
+				if (!this.clientId || !this.clientSecret) throw new Error('Enter the client ID and secret first.');
+				await this.plugin.auth.signIn({ clientId: this.clientId, clientSecret: this.clientSecret });
+				this.clientSecret = '';
+				this.plugin.rebuild();
+				return this.loadCalendars();
 			});
-		new Setting(this.containerEl).addButton((b) =>
-			b
-				.setButtonText('Sign in with Google')
-				.setCta()
-				.setDisabled(this.busy)
-				.onClick(() =>
-					this.run('Finish signing in in your browser…', async () => {
-						if (!this.clientId || !this.clientSecret) throw new Error('Enter the client ID and secret first.');
-						await this.plugin.auth.signIn({ clientId: this.clientId, clientSecret: this.clientSecret });
-						this.clientSecret = '';
-						this.plugin.rebuild();
-						return this.loadCalendars();
+		return [
+			{ name: 'Client ID', render: (s) => s.addText((t) => t.setValue(this.clientId).onChange((v) => (this.clientId = v.trim()))) },
+			{
+				name: 'Client secret',
+				desc: 'Kept in this Mac\'s Obsidian secret storage, not in your vault.',
+				render: (s) =>
+					s.addText((t) => {
+						t.inputEl.type = 'password';
+						t.setValue(this.clientSecret).onChange((v) => (this.clientSecret = v.trim()));
 					}),
-				),
-		);
-		this.showPaste();
+			},
+			{ id: 'sign-in', name: '', searchable: false, render: (s) => s.addButton((b) => b.setButtonText('Sign in with Google').setCta().setDisabled(this.busy).onClick(signIn)) },
+		];
 	}
 
-	private showPaste(): void {
-		new Setting(this.containerEl)
-			.setName(Platform.isDesktopApp ? 'Or use a code' : 'Connect this device')
-			.setDesc(
-				Platform.isDesktopApp
-					? 'Already connected in another vault? Choose "Show code" there, then "Copy code", and paste it here.'
-					: 'On your Mac, open this same screen and choose "Show code". Scan the code with the Camera app, or paste it here.',
-			)
-			.addText((t) => {
-				t.inputEl.type = 'password';
-				t.setPlaceholder('Paste code').onChange((v) => {
-					this.pasted = v;
-				});
-			})
-			.addButton((b) =>
-				b.setButtonText('Connect').setCta().onClick(() => {
-					new ConnectModal(this.plugin, this.pasted, () => void this.check()).open();
-				}),
-			);
+	private paste(): Row {
+		return {
+			name: Platform.isDesktopApp ? 'Or use a code' : 'Connect this device',
+			desc: Platform.isDesktopApp
+				? 'Already connected in another vault? Choose "Show code" there, then "Copy code", and paste it here.'
+				: 'On your Mac, open this same screen and choose "Show code". Scan the code with the Camera app, or paste it here.',
+			render: (s) =>
+				s
+					.addText((t) => {
+						t.inputEl.type = 'password';
+						t.setPlaceholder('Paste code').onChange((v) => (this.pasted = v));
+					})
+					.addButton((b) => b.setButtonText('Connect').setCta().onClick(() => new ConnectModal(this.plugin, this.pasted, () => void this.check()).open())),
+		};
 	}
 
-	private showConnected(signedInAt: number, expiresAt?: number): void {
-		const el = this.containerEl;
-		new Setting(el)
-			.setName('Connected to Google')
-			.setDesc(
-				`Signed in ${new Date(signedInAt).toLocaleString()}. ${
-					expiresAt ? `Google says this sign-in expires ${new Date(expiresAt).toLocaleString()}.` : 'Google gave no expiry date.'
-				}`,
-			)
-			.addButton((b) => b.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check()));
+	private connected(signedInAt: number, expiresAt?: number): Row[] {
+		const { plugin } = this;
 		const [a, b] = TEST_CALENDARS ?? [];
-		if (a && b)
-			new Setting(el)
-				.setName('Editing checks')
-				.setDesc('Creates, changes, moves and deletes its own events in your two test calendars, then cleans up. No one is emailed. Takes about a minute.')
-				.addButton((button) =>
-					button
-						.setButtonText('Run checks')
-						.setDisabled(this.busy)
-						.onClick(() => {
-							this.results = [];
-							void this.run('Checking…', async () => {
-								const status = this.containerEl.querySelector('[role=status]');
-								const { google, editor } = this.plugin;
-								this.results = await this.plugin.inTurn(() => liveChecks(google, editor, [a, b], (name) => status?.setText(`Checking: ${name}…`)));
-								return `${this.results.filter((r) => !r.problem).length} of ${this.results.length} editing checks passed.`;
-							});
+		return [
+			{
+				name: 'Connected to Google',
+				desc: `Signed in ${new Date(signedInAt).toLocaleString()}. ${expiresAt ? `Google says this sign-in expires ${new Date(expiresAt).toLocaleString()}.` : 'Google gave no expiry date.'}`,
+				render: (s) => s.addButton((x) => x.setButtonText('Check connection').setDisabled(this.busy).onClick(() => this.check())),
+			},
+			...(a && b
+				? [this.checks('Editing checks', 'Creates, changes, moves and deletes its own events in your two test calendars, then cleans up. No one is emailed. Takes about a minute.', 'editing', (say) => liveChecks(plugin.google, plugin.editor, [a, b], say))]
+				: []),
+			...(Platform.isDesktopApp
+				? [{
+						name: 'Connect iPhone',
+						desc: 'Shows a code that gives access to your calendars. Don\'t share or screenshot it.',
+						render: (s: Setting) => s.addButton((x) => x.setButtonText('Show code').onClick(() => new CodeModal(plugin).open())),
+					}]
+				: []),
+			{
+				name: 'Disconnect this device',
+				desc: 'Forgets the sign-in here only. To sign out every device, remove the app in your Google account settings.',
+				render: (s) =>
+					s.addButton((x) =>
+						x.setButtonText('Disconnect').onClick(async () => {
+							const left = plugin.changes.waiting.length;
+							if (left && !(await choose(this.app, 'Disconnect anyway?', `${left === 1 ? '1 change hasn\'t' : `${left} changes haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
+							plugin.changes.clear();
+							plugin.auth.disconnect();
+							this.useICloud(null);
+							plugin.store.clear();
+							plugin.rebuild();
+							this.calendars = [];
+							this.status = 'Disconnected.';
+							this.refresh();
 						}),
-				);
-		if (Platform.isDesktopApp)
-			new Setting(el)
-				.setName('Connect iPhone')
-				.setDesc('Shows a code that gives access to your calendars. Don\'t share or screenshot it.')
-				.addButton((b) => b.setButtonText('Show code').onClick(() => new CodeModal(this.plugin).open()));
-		new Setting(el)
-			.setName('Disconnect this device')
-			.setDesc('Forgets the sign-in here only. To sign out every device, remove the app in your Google account settings.')
-			.addButton((b) =>
-				b.setButtonText('Disconnect').onClick(async () => {
-					const left = this.plugin.changes.waiting.length;
-					if (left && !(await choose(this.app, 'Disconnect anyway?', `${left === 1 ? '1 change hasn\'t' : `${left} changes haven't`} synced yet and would be lost.`, [{ label: 'Disconnect', value: true, style: 'mod-warning' }]))) return;
-					this.plugin.changes.clear();
-					this.plugin.auth.disconnect();
-					this.useICloud(null);
-					this.plugin.store.clear();
-					this.plugin.rebuild();
-					this.calendars = [];
-					this.status = 'Disconnected.';
-					this.display();
-				}),
-			);
+					),
+			},
+		];
 	}
 
 	private check(): Promise<void> {
@@ -434,14 +481,14 @@ export class SettingsTab extends PluginSettingTab {
 		if (this.busy) return;
 		this.busy = true;
 		this.status = working;
-		this.display();
+		this.refresh();
 		try {
 			this.status = await action();
 		} catch (e) {
 			this.status = e instanceof SignInError ? message(e) : `Didn't work: ${message(e)}`;
 		} finally {
 			this.busy = false;
-			this.display();
+			this.refresh();
 		}
 	}
 }

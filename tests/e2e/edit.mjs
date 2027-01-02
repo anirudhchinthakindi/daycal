@@ -20,6 +20,8 @@ await check('the + button opens a new event in the day shown', async () => {
     is(small, [], 'small targets');
     is(await p(() => [...document.querySelectorAll('.daycal-form :is(input:not([type=checkbox]),textarea,select)')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 16).length), 0, 'text under 16px');
   }
+  // iOS zooms in on any box whose text is under 16px.
+  if (phone) is(await p(() => [...new Set([...document.querySelectorAll('.daycal-sheet :is(input:not([type=checkbox]), textarea, select)')].map((x) => getComputedStyle(x).fontSize))]), ['16px'], 'text size in fields');
   is(await p((s) => { const e = document.querySelector(s); return e.scrollWidth > e.clientWidth; }, phone ? '.daycal-sheet .modal-content' : '.daycal-side'), false, 'sideways scroll');
 });
 await check('typing a full event and saving it makes exactly one event', async () => {

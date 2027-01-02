@@ -7,7 +7,7 @@ const files = (folder) => p((f) => [...window.net.apple.folders.get(f).files].ma
 const found = async (folder, title) => (await files(folder)).filter(([, t]) => t.includes(`SUMMARY:${title}\r\n`));
 const settings = async () => {
   await plugin((d) => d.openSettings()); await sleep(900);
-  const win = phone ? page : page.context().pages().find((x) => x.url() === 'about:blank');
+  const win = phone ? page : (page.context().pages().find((x) => x.url() === 'about:blank') ?? page);
   return { win, row: (name) => win.locator('.setting-item', { has: win.locator('.setting-item-name', { hasText: new RegExp(`^${name}$`) }) }), status: () => win.locator('[role=status]').first().innerText() };
 };
 const close = async () => { await p(() => window.app.setting.close()); await settle(); };

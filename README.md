@@ -9,7 +9,7 @@ What it needs, and what it connects to:
 - A Google account, and a free Google sign-in that you create for yourself (steps below). iCloud calendars are optional and need an Apple account.
 - Network access to Google (`accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`), and to iCloud's calendar server if you connect it. Nothing is sent anywhere else, and there is no analytics.
 
-Version 0.5.0 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
+Version 0.5.1 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -244,7 +244,7 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 
 ## Known limits
 
-- All 17 live editing checks passed on two spare Google calendars with version 0.3.2. They haven't been run again with 0.5.0, and the iCloud ones haven't been run at all.
+- All 17 live editing checks passed on two spare Google calendars with version 0.3.2. They haven't been run again since, and the iCloud ones haven't been run at all.
 - Only Google and iCloud are supported. Creating Zoom or Teams meetings isn't, but you can paste their links.
 - A series split with "this and following" becomes two series in Google, so a later change to all events reaches only one of them. A note for every date stays with the earlier dates.
 - I've used it on one Mac and one iPhone. Windows, Linux, Android and iPad are untested.
@@ -270,7 +270,9 @@ npm run lint    # Obsidian's own rules for plugins
 npm test        # bundle main.js, then run the tests against a fake Google and iCloud
 ```
 
-The tests never contact Google or Apple. There are 142. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
+The tests never contact Google or Apple. There are 143. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
+
+Pushing a new version number in `manifest.json` to main drafts a GitHub release with the three install files attached. I publish the draft by hand. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
 `tests/e2e` runs the real Obsidian app on Linux with a fake Google and iCloud behind it. It needs `xvfb-run`, Playwright and a copy of Obsidian. The Playwright path is set at the top of `tests/e2e/app.mjs`, and `OBSIDIAN` points to the app.
 

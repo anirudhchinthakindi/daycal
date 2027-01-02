@@ -70,7 +70,7 @@ export class Slider {
 		this.grid.removeClass('is-settling');
 		if (!size) {
 			this.spare = this.x = 0;
-			this.grid.style.width = this.grid.style.transform = '';
+			for (const name of ['width', 'transform']) this.grid.style.removeProperty(name);
 			this.slides.resized();
 			return;
 		}

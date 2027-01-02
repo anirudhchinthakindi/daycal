@@ -7,7 +7,7 @@ const NOTE = 'Calendar agenda.md';
 const read = (path) => p((path) => { const f = window.app.vault.getAbstractFileByPath(path); return f ? window.app.vault.read(f) : null; }, path);
 const settings = async () => {
   await plugin((d) => d.openSettings()); await sleep(900);
-  const win = phone ? page : page.context().pages().find((x) => x.url() === 'about:blank');
+  const win = phone ? page : (page.context().pages().find((x) => x.url() === 'about:blank') ?? page);
   return { win, row: (name) => win.locator('.setting-item', { has: win.locator('.setting-item-name', { hasText: new RegExp(`^${name}$`) }) }) };
 };
 const close = async () => { await p(() => window.app.setting.close()); await settle(); };

@@ -18,7 +18,7 @@ import { renderBookingPages } from './booking';
 import { Slider } from './slide';
 import { type Action, bubble, onHold, skipNextClick } from './hold';
 import { dragging, SLIDING, sliding } from './gridkit';
-import { dayHeading, eventText, twoZones } from './gridtext';
+import { dayHeading, eventText, twoZones, minutes, roomBelow } from './gridtext';
 import { CalendarsSheet, EventSheet, renderCalendarList, ShortcutsModal, WaitingModal } from './sheets';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
 
@@ -290,7 +290,7 @@ export class CalendarView extends ItemView {
 			grid.style.setProperty('--daycal-slot', `${slot}px`);
 			// FullCalendar measures its rows again only when an option changes. Without this, events stay at the
 			// old height and sit beside the wrong hours. The tiny fraction is there to make the value differ.
-			this.calendar?.setOption('eventMinHeight', 20 + slot / 10_000);
+			this.calendar?.setOption('eventMinHeight', 1 + slot / 10_000);
 			this.clearNow();
 		};
 		apply();
@@ -348,7 +348,8 @@ export class CalendarView extends ItemView {
 			slotLabelInterval: '01:00:00',
 			slotEventOverlap: false,
 			defaultTimedEventDuration: '00:30:00',
-			eventMinHeight: 20,
+			// Anything taller makes a short event clash with the one that starts when it ends. The stylesheet gives it more height where there's room.
+			eventMinHeight: 1,
 			eventShortHeight: 36,
 			eventInteractive: true,
 			allDayText: 'all day',
@@ -365,7 +366,11 @@ export class CalendarView extends ItemView {
 			navLinkDayClick: (date) => this.show('timeGridDay', date),
 			moreLinkClick: () => void window.setTimeout(() => this.keepPopoverIn()),
 			...(secondZone && !this.phone ? { slotLabelContent: (a) => ({ domNodes: twoZones(a.text, a.date, this.calendar?.view.activeStart, secondZone) }) } : {}),
-			events: (range, done) => done(this.plugin.store.events(range.start, range.end).map((e) => this.toInput(e))),
+			events: (range, done) => {
+				const shown = this.plugin.store.events(range.start, range.end);
+				const room = roomBelow(shown);
+				done(shown.map((e) => ({ ...this.toInput(e), room: room(e) })));
+			},
 			eventContent: (a) => {
 				const e = a.event.extendedProps.source as CalEvent | undefined;
 				return { domNodes: eventText(a, e && this.isTask(e) ? (x, done) => this.setDone(x, done) : undefined) };
@@ -373,9 +378,11 @@ export class CalendarView extends ItemView {
 			eventDidMount: ({ el, event }) => {
 				events.set(el, event.extendedProps.source as CalEvent);
 				const e = event.extendedProps.source as CalEvent | undefined;
-				// The outline of an event being created.
-				if (!e) return el.style.setProperty('--daycal-color', 'var(--interactive-accent)');
+				// Without one, this is the outline of an event being created.
+				el.toggleClass('is-new', !e);
+				if (!e) return;
 				el.style.setProperty('--daycal-color', event.extendedProps.tint as string);
+				if (!e.allDay) el.setCssProps({ '--daycal-minutes': `${minutes(e.start, e.end)}`, '--daycal-room': `${event.extendedProps.room as number}` });
 				const reply = e.reply === 'declined' ? ', not going' : e.reply === 'tentative' ? ', maybe' : e.reply === 'needsAction' ? ', no reply yet' : '';
 				el.setAttribute('aria-label', `${e.title}, ${formatWhen(e)}, ${this.entry(e)?.name ?? ''}${reply}`);
 			},
@@ -1128,7 +1135,10 @@ export class CalendarView extends ItemView {
 		const title = el.createEl('h2', { text: e.title });
 		if (this.store.locked(e)) return;
 		pressable(title, (press) => {
-			const at = press ? activeDocument.caretRangeFromPoint?.(press.clientX, press.clientY)?.startOffset : undefined;
+			// iPhones before iOS 26.2 only have the older of the two.
+			const page: Partial<Pick<Document, 'caretPositionFromPoint'>> & Document = activeDocument;
+			const caret = (x: number, y: number) => (page.caretPositionFromPoint ? page.caretPositionFromPoint(x, y)?.offset : page.caretRangeFromPoint?.(x, y)?.startOffset);
+			const at = press ? caret(press.clientX, press.clientY) : undefined;
 			void this.edit(e, 'title', at === undefined ? {} : { at });
 		});
 	}

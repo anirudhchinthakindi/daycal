@@ -4,6 +4,7 @@ import { bookingUrl, readBookingPages } from '../src/data/booking';
 import type { CalEvent } from '../src/data/model';
 import { groupTasks, readTaskCalendars } from '../src/data/tasks';
 import { dueReminders } from '../src/reminders';
+import { minutes, roomBelow } from '../src/ui/gridtext';
 import { app, FROM, local, t, TO } from './edit-helpers';
 import { ev } from './helpers';
 
@@ -77,4 +78,13 @@ test('a finished task stays finished when it moves to another calendar', async (
 	await a.editor.change(a.shown('Essay')[0] as CalEvent, { calendarId: 'b' }, a.ask);
 	await a.settled();
 	assert.deepEqual(a.shown('Essay').map((e) => [e.calendarId, e.done]), [['b', true]]);
+});
+
+test('a short event may grow only into the time before the next one starts', () => {
+	const on = (from: string, to: string) => ev({ at: [`2027-01-05T${from}:00Z`, `2027-01-05T${to}:00Z`] });
+	const first = on('14:15', '14:30'), second = on('14:30', '14:45'), later = on('15:00', '15:10'), over = on('14:20', '14:50');
+	const room = roomBelow([later, second, first, { ...first, allDay: true, start: '2027-01-05', end: '2027-01-06' }]);
+	assert.deepEqual([first, second, later].map(room), [15, 30, 1440]);
+	assert.equal(roomBelow([first, over, later])(first), 45, 'one that overlaps sits beside it, so it takes no room');
+	assert.equal(minutes(first.start, first.end), 15);
 });
