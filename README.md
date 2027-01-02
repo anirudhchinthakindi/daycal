@@ -257,6 +257,8 @@ The menu bar item is off until you turn it on in the settings. It's there while 
 - Your Google sign-in and your iCloud app-specific password are kept in Obsidian's secret storage on each device. They are never written to the vault, which matters if the vault syncs.
 - Saved events and waiting changes stay in Obsidian's local storage on the device. Disconnect clears them.
 - Event titles end up in the vault only if you make a note from an event or turn on the agenda note.
+- DayCal goes through the list of notes in your vault to find the ones that belong to an event, and to let you pick one when you click Link an existing note. It looks only at each note's `event` property. Note names never leave your device.
+- It copies text to the clipboard only when you press a copy button, such as the one beside a meeting link or for the iPhone code. It never reads the clipboard.
 - It asks Google for two permissions: read and change events (`calendar.events`), and see your list of calendars (`calendar.calendarlist.readonly`).
 - Event text is treated as untrusted. It is never inserted as raw HTML. Links open only if they are `http`, `https`, or an `obsidian://open` link that names this vault or one of its older names.
 - A test copy refuses to write to a calendar that isn't in its list.
