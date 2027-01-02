@@ -51,6 +51,8 @@ export class EventStore {
 	constructor(
 		private app: App,
 		private google: Service,
+		/** Colors the person gave to calendars here, by calendar ID. */
+		private colors: () => Record<string, string> = () => ({}),
 	) {
 		this.calendars = this.sorted((this.read('calendars') as CalendarEntry[] | null) ?? []);
 		this.index = (this.read('index') as Index | null) ?? { months: {}, updatedAt: 0 };
@@ -99,11 +101,17 @@ export class EventStore {
 	private sorted(calendars: CalendarEntry[]): CalendarEntry[] {
 		const order = (this.read('order') as string[] | null) ?? [];
 		const at = (c: CalendarEntry) => (order.indexOf(c.id) + 1 || order.length + 1);
-		return [...calendars].sort((a, b) => at(a) - at(b));
+		const colors = this.colors();
+		return calendars.map((c) => (colors[c.id] ? { ...c, color: colors[c.id] as string } : c)).sort((a, b) => at(a) - at(b));
 	}
 	setOrder(ids: string[]): void {
 		this.app.saveLocalStorage(`${PREFIX}order`, ids);
-		this.calendars = this.sorted(this.calendars);
+		this.recolor();
+	}
+	/** Call when the order or a color was changed. */
+	recolor(): void {
+		// From the saved list, which has each calendar's own color.
+		this.calendars = this.sorted((this.read('calendars') as CalendarEntry[] | null) ?? this.calendars);
 		this.onChange();
 	}
 

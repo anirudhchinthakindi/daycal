@@ -1,7 +1,7 @@
 import { type Body, GoogleError, newEventId, type Send, type Service, timeOf, UnsureError } from './google';
 import { isICloud } from '../icloud/icloud';
 import { type EventLink, joinId, plannedAt, splitId } from '../data/link';
-import { addLink, type CalEvent, DONE, findLinks, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, toDate } from '../data/model';
+import { addLink, type CalEvent, DONE, eventColor, findLinks, fromGoogle, type GoogleEvent, type GoogleTime, NO_TITLE, setTick, shownTo, toDate } from '../data/model';
 import { canSplit, dayShift, endBefore, fitUntil, instant, moveRule, restOf, shiftDate, skipLine, skipped, wallTime } from '../data/repeat';
 import type { Alter, EventStore } from '../data/store';
 
@@ -22,7 +22,7 @@ export interface Change {
 	when?: When;
 	/** An empty list stops the event repeating. */
 	recurrence?: string[];
-	guests?: { add: string[]; remove: string[] };
+	guests?: { add: string[]; remove: string[]; optional?: Record<string, boolean> };
 	reply?: Reply;
 	meet?: 'add' | 'remove';
 	/** For a task, on this date only. */
@@ -118,7 +118,7 @@ const newBody = (id: string, change: Change) => {
 		...change.fields,
 		...times(when, deviceZone()),
 		...(change.recurrence?.length ? { recurrence: fitUntil(change.recurrence, when.allDay) } : {}),
-		...(added.length ? { attendees: added.map((email) => ({ email })) } : {}),
+		...(added.length ? { attendees: added.map((email) => ({ email, ...(change.guests?.optional?.[email] ? { optional: true } : {}) })) } : {}),
 		...(change.meet === 'add' ? meetRequest() : {}),
 	}) as Body & { id: string };
 };
@@ -649,6 +649,7 @@ export class Editor {
 		if ((c.guests || c.reply) && base.attendeesOmitted) throw new Error('Google didn\'t send the full guest list, so guests can\'t be changed here.');
 		const gone = new Set(c.guests?.remove ?? []);
 		const has = new Set(people.map((p) => p.email?.toLowerCase()));
+		const optional = c.guests?.optional ?? {};
 		const switched = c.when && c.when.allDay !== !!base.start?.date;
 		return {
 			...c.fields,
@@ -657,8 +658,8 @@ export class Editor {
 			...(c.guests || c.reply
 				? {
 						attendees: [
-							...people.filter((p) => !gone.has(p.email ?? '')).map((p) => (c.reply && p.self ? { ...p, responseStatus: c.reply } : p)),
-							...(c.guests?.add ?? []).filter((email) => !has.has(email.toLowerCase())).map((email) => ({ email })),
+							...people.filter((p) => !gone.has(p.email ?? '')).map((p) => ({ ...p, ...(c.reply && p.self ? { responseStatus: c.reply } : {}), ...(p.email && p.email in optional ? { optional: optional[p.email] } : {}) })),
+							...(c.guests?.add ?? []).filter((email) => !has.has(email.toLowerCase())).map((email) => ({ email, ...(optional[email] ? { optional: true } : {}) })),
 						],
 					}
 				: {}),
@@ -808,6 +809,9 @@ export function preview(c: Change, e: CalEvent): Partial<CalEvent> {
 		...('summary' in f ? { title: textOf(f.summary).trim() || NO_TITLE } : {}),
 		...('description' in f ? { description: textOf(f.description) } : {}),
 		...('location' in f ? { location: textOf(f.location) } : {}),
+		...('colorId' in f ? { color: eventColor(f.colorId) || undefined } : {}),
+		...('transparency' in f ? { free: f.transparency === 'transparent' || undefined } : {}),
+		...('visibility' in f ? { visibility: shownTo(f.visibility) } : {}),
 		...(c.when ?? {}),
 		...(c.reply ? { reply: c.reply } : {}),
 		...(c.done === undefined ? {} : { done: c.done || undefined }),

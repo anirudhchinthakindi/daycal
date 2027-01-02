@@ -18,6 +18,8 @@
 	font-size: var(--font-ui-small);
 	color: var(--text-normal);
 	-webkit-tap-highlight-color: transparent;
+	/* Dark enough for white numbers on it. */
+	--daycal-red: #d93c37;
 }
 .daycal h2,
 .daycal h3,
@@ -57,7 +59,7 @@ button.daycal-plain {
 
 .daycal-left {
 	flex: none;
-	width: 220px;
+	width: 232px;
 	padding: 12px;
 	overflow-y: auto;
 	border-right: 1px solid var(--background-modifier-border);
@@ -80,22 +82,32 @@ button.daycal-plain {
 	border-left: 1px solid var(--background-modifier-border);
 	user-select: text;
 }
-.daycal-side.is-open {
+.daycal-side.is-open,
+.daycal-side.is-home {
 	display: block;
+}
+.no-left .daycal-left {
+	display: none;
 }
 
 .daycal-bar {
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	padding: 8px 12px;
 }
+/* The button for the right panel is there only when pressing it does something. */
+.daycal:not(.has-room) .daycal-home-button,
+.daycal-main:has(+ .is-open) .daycal-home-button {
+	display: none;
+}
 .daycal-bar h2 {
-	flex: 1 1 11em;
+	flex: 0 1 auto;
 	min-width: 0;
-	font-size: var(--font-ui-large);
-	font-weight: var(--font-semibold);
+	max-width: 100%;
+	font-size: 22px;
+	font-weight: var(--font-bold);
+	letter-spacing: -0.01em;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -124,6 +136,53 @@ button.daycal-plain {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
 	min-height: 1.6em;
+}
+.daycal-bar .daycal-status {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: 0;
+	padding: 2px 8px 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.daycal:not(.is-narrow) .daycal-main {
+	container-type: inline-size;
+}
+/* News that matters gets its own line. */
+.daycal:not(.is-narrow) .daycal-bar {
+	flex-wrap: wrap;
+}
+.daycal-bar .daycal-status:is(.is-problem, :has(button)) {
+	order: 1;
+	flex: 0 0 100%;
+	padding: 0;
+	white-space: normal;
+}
+@container (max-width: 860px) {
+	.daycal-bar .daycal-status:not(.is-problem, :has(button)) {
+		flex-basis: 0;
+		visibility: hidden;
+	}
+}
+@container (max-width: 620px) {
+	.daycal:not(.is-narrow) .daycal-bar {
+		gap: 2px;
+	}
+	.daycal-bar h2 {
+		flex: 1 1 0;
+		font-size: var(--font-ui-large);
+	}
+	.daycal-bar .daycal-status:not(.is-problem, :has(button)) {
+		display: none;
+	}
+}
+.daycal-view-menu {
+	gap: 4px;
+	--icon-size: 14px;
+}
+.daycal-view-menu span {
+	display: flex;
 }
 .daycal-status.is-problem {
 	color: var(--text-normal);
@@ -197,10 +256,24 @@ button.daycal-plain {
 .daycal button.daycal-day.is-on {
 	background: var(--background-modifier-hover);
 }
+/* The days on screen make one band, rounded where it starts and ends. */
+.daycal-mini-days button.daycal-day.is-on {
+	border-radius: 0;
+}
+.daycal-mini-days button.daycal-day.is-on:nth-child(7n + 1),
+.daycal-mini-days :not(.is-on) + button.daycal-day.is-on {
+	border-start-start-radius: 6px;
+	border-end-start-radius: 6px;
+}
+.daycal-mini-days button.daycal-day.is-on:nth-child(7n),
+.daycal-mini-days button.daycal-day.is-on:not(:has(+ .is-on)) {
+	border-start-end-radius: 6px;
+	border-end-end-radius: 6px;
+}
 .daycal-day.is-today > span {
 	font-weight: var(--font-semibold);
 }
-/* Today's date sits in a true circle everywhere, sized from its own text. */
+/* Today's date sits in the same red square everywhere, sized from its own text. */
 .daycal-day.is-today > span,
 .daycal .fc .fc-day-today .daycal-heading-number,
 .daycal .fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
@@ -212,11 +285,11 @@ button.daycal-plain {
 	width: 1.8em;
 	height: 1.8em;
 	padding: 0;
-	border-radius: 50%;
+	border-radius: 5px;
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
-	background: var(--interactive-accent);
-	color: var(--text-on-accent);
+	background: var(--daycal-red);
+	color: white;
 }
 .daycal-calendar {
 	display: flex;
@@ -227,18 +300,274 @@ button.daycal-plain {
 .daycal-row.is-dragged {
 	background: var(--background-modifier-hover);
 }
-.daycal-calendars label {
+.daycal .daycal-calendars h3 {
+	padding: 8px 0 2px 4px;
+	font-weight: var(--font-medium);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.daycal-calendar .daycal-calendar-name,
+.daycal .daycal-row-button,
+.daycal .daycal-hint,
+.daycal .daycal-find {
 	flex: 1;
 	min-width: 0;
 	display: flex;
 	align-items: center;
+	justify-content: flex-start;
 	gap: 8px;
-	padding: 4px 0;
+	height: auto;
+	min-height: 28px;
+	padding: 4px;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	text-align: start;
+	white-space: normal;
+	font-size: var(--font-ui-small);
+	color: var(--text-normal);
+}
+.daycal-calendar-name span:nth-child(2) {
+	min-width: 0;
 	overflow-wrap: anywhere;
 }
-.daycal-calendars input {
+.daycal-square {
 	flex: none;
-	margin: 0;
+	width: 12px;
+	height: 12px;
+	border-radius: 4px;
+	background: var(--daycal-color);
+}
+.is-default .daycal-square {
+	outline: 1.5px solid var(--daycal-color);
+	outline-offset: 1.5px;
+}
+.daycal-faint {
+	flex: none;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+}
+.daycal-calendar.is-hidden .daycal-calendar-name {
+	opacity: 0.55;
+}
+.daycal-calendar .daycal-eye {
+	flex: none;
+	--icon-size: 15px;
+	color: var(--text-faint);
+}
+.daycal-foot {
+	margin-top: auto;
+	padding-top: 12px;
+}
+.daycal .daycal-row-button {
+	width: 100%;
+	color: var(--text-muted);
+	--icon-size: 15px;
+}
+.daycal-row-button span:first-child,
+.daycal-find span:first-child {
+	display: flex;
+}
+@media (hover: hover) and (pointer: fine) {
+	.daycal-calendar:hover,
+	.daycal .daycal-row-button:hover,
+	.daycal .daycal-hint:hover {
+		background: var(--background-modifier-hover);
+	}
+	.daycal-calendar:not(:hover, :focus-within, .is-dragged) .daycal-grip {
+		opacity: 0;
+	}
+}
+
+/* Right panel with nothing open */
+.daycal .daycal-find {
+	width: 100%;
+	padding: 6px 10px;
+	border-radius: var(--radius-m);
+	background: var(--background-modifier-hover);
+	color: var(--text-muted);
+	--icon-size: 15px;
+}
+.is-home h3 {
+	margin: 20px 0 8px;
+}
+.daycal-next {
+	padding: 8px 10px;
+	border-radius: 5px;
+	border-inline-start: 4px solid var(--daycal-color, var(--text-muted));
+	background: color-mix(in srgb, var(--daycal-color, gray) 22%, var(--background-primary));
+}
+.daycal .daycal-next button {
+	display: block;
+	width: 100%;
+	height: auto;
+	padding: 0;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	text-align: start;
+	white-space: normal;
+	font-size: var(--font-ui-small);
+}
+.daycal-next span {
+	display: block;
+	overflow-wrap: anywhere;
+}
+.daycal-next .daycal-title {
+	font-weight: var(--font-semibold);
+}
+.daycal-next a {
+	display: inline-block;
+	margin-top: 6px;
+	font-weight: var(--font-semibold);
+}
+.daycal .daycal-hint {
+	width: 100%;
+	justify-content: space-between;
+	color: var(--text-muted);
+}
+.daycal kbd,
+.daycal-command kbd,
+.daycal-keys kbd {
+	flex: none;
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--background-modifier-hover);
+	color: var(--text-muted);
+	font-family: inherit;
+	font-size: var(--font-ui-smaller);
+}
+
+/* Colors */
+.daycal-swatches {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 6px 0;
+}
+.daycal .daycal-swatches button,
+.daycal-sheet .daycal-swatches button {
+	width: 20px;
+	height: 20px;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	box-shadow: none;
+	background: var(--daycal-color);
+}
+.daycal .daycal-swatches button.is-own {
+	border-radius: 50%;
+}
+.daycal .daycal-swatches button[aria-pressed='true'] {
+	outline: 2px solid var(--text-normal);
+	outline-offset: 2px;
+}
+.is-narrow .daycal-swatches button {
+	width: 32px;
+	height: 32px;
+}
+.is-narrow .daycal-swatches {
+	gap: 10px;
+}
+.daycal-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 10px;
+}
+.daycal-options > * {
+	flex: 1 1 8em;
+	min-width: 0;
+}
+.daycal-options > .daycal-in {
+	flex-basis: 100%;
+}
+.daycal-toggle[aria-pressed='false'] {
+	background: none;
+	box-shadow: none;
+	color: var(--text-faint);
+}
+.daycal-toggle {
+	height: 24px;
+	padding: 0 8px;
+	font-size: var(--font-ui-smaller);
+}
+.daycal-picked {
+	margin-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+.daycal-side > select {
+	width: 100%;
+	margin-top: 12px;
+}
+.daycal-value {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* Share availability */
+.daycal-share-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+	gap: 10px;
+	margin-bottom: 10px;
+}
+.daycal-share-fields label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+.daycal-share textarea {
+	width: 100%;
+	margin-top: 10px;
+	resize: vertical;
+}
+
+/* Command menu */
+.daycal-command {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	--icon-size: 16px;
+}
+.daycal-command > span:first-child {
+	display: flex;
+}
+.daycal-command kbd {
+	margin-inline-start: auto;
+}
+
+/* Corner above the hours */
+.daycal-corner {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	padding: 0 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+.daycal .daycal-corner button {
+	height: 20px;
+	padding: 0 2px;
+	border: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--text-faint);
+	font-size: inherit;
+	--icon-size: 13px;
+}
+.daycal .daycal-fold {
+	height: 22px;
+	width: auto;
+	margin-inline-start: auto;
+	color: var(--text-faint);
+	--icon-size: 14px;
 }
 
 /* Grid */
@@ -279,7 +608,7 @@ button.daycal-plain {
 .daycal .fc {
 	--fc-border-color: var(--background-modifier-border);
 	--fc-page-bg-color: var(--background-primary);
-	--fc-now-indicator-color: var(--color-red);
+	--fc-now-indicator-color: var(--daycal-red);
 	--fc-today-bg-color: transparent;
 	--fc-event-bg-color: transparent;
 	--fc-event-border-color: transparent;
@@ -309,7 +638,33 @@ button.daycal-plain {
 	text-decoration: none;
 }
 .daycal .fc .fc-timegrid-slot {
-	height: 24px;
+	height: var(--daycal-slot, 24px);
+}
+/* Nothing in a row may hold it open, or zoomed rows come out uneven. Labels hang from the hour line. */
+.daycal .fc .fc-timegrid-slot:empty::before {
+	content: none;
+}
+.daycal .fc .fc-timegrid-slot-label {
+	vertical-align: top;
+	border-block-style: hidden;
+}
+.daycal .fc .fc-timegrid-slot-label-frame {
+	height: 0;
+	line-height: 1.2;
+}
+.daycal:not(.is-narrow) .fc .fc-timegrid-slot-label-frame {
+	min-width: 60px;
+}
+.daycal:not(.is-narrow) .fc .fc-timegrid-now-indicator-arrow {
+	font-size: 11px;
+}
+.daycal:not(.is-narrow) .fc .fc-timegrid-slot-label-cushion {
+	display: inline-block;
+	transform: translateY(-50%);
+}
+/* The first hour has no room above it. */
+.daycal:not(.is-narrow) .fc .fc-timegrid-slot-label[data-time='00:00:00'] .fc-timegrid-slot-label-cushion {
+	visibility: hidden;
 }
 .daycal .fc .fc-timegrid-slot-minor {
 	border-top-style: none;
@@ -345,10 +700,10 @@ button.daycal-plain {
 .daycal .fc .fc-event {
 	cursor: pointer;
 	border: 0;
-	border-left: 3px solid var(--daycal-color, var(--text-muted));
-	border-radius: 3px;
+	border-left: 4px solid var(--daycal-color, var(--text-muted));
+	border-radius: 5px;
 	box-shadow: none;
-	background: color-mix(in srgb, var(--daycal-color, gray) 20%, var(--background-primary));
+	background: color-mix(in srgb, var(--daycal-color, gray) 26%, var(--background-primary));
 }
 .daycal .fc .fc-event .fc-event-main {
 	padding: 1px 4px;
@@ -369,45 +724,36 @@ button.daycal-plain {
 	color: var(--text-muted);
 }
 
-/* The time now: a red line with a dot across today, a faint one across the other days, and the time beside the hours. */
+/* The time now: a red line, strong in today and thin across the other days, and the time beside the hours. */
 .daycal .fc .fc-timegrid-now-indicator-container {
 	overflow: visible;
 	pointer-events: none;
 }
 .daycal .fc .fc-timegrid-now-indicator-line {
 	margin-top: -1px;
-	border-width: 2px 0 0;
-}
-.daycal .fc .fc-timegrid-now-indicator-line::before {
-	content: '';
-	position: absolute;
-	top: -6px;
-	left: 0;
-	width: 10px;
-	height: 10px;
-	border-radius: 50%;
-	background: var(--fc-now-indicator-color);
+	border-width: 3px 0 0;
+	border-radius: 2px;
 }
 .daycal .fc .fc-timegrid-now-indicator-line::after {
 	content: '';
 	position: absolute;
-	top: -1px;
+	top: -2px;
 	left: -300vw;
 	width: 600vw;
 	height: 1px;
 	background: var(--fc-now-indicator-color);
-	opacity: 0.35;
+	opacity: 0.55;
 }
 .daycal .fc .fc-timegrid-now-indicator-arrow {
-	right: 2px;
+	right: 1px;
 	left: auto;
 	margin: 0;
-	padding: 1px 4px;
+	padding: 1px 3px;
 	border: 0;
-	border-radius: 4px;
+	border-radius: 5px;
 	transform: translateY(-50%);
-	background: var(--background-primary);
-	color: var(--fc-now-indicator-color);
+	background: var(--fc-now-indicator-color);
+	color: white;
 	font-size: var(--font-ui-smaller);
 	font-weight: var(--font-semibold);
 	font-variant-numeric: tabular-nums;
@@ -432,8 +778,11 @@ button.daycal-plain {
 	outline: 2px solid var(--interactive-accent);
 	outline-offset: 0;
 }
+.daycal .fc .fc-event.is-free {
+	background: color-mix(in srgb, var(--daycal-color, gray) 11%, var(--background-primary));
+}
 .daycal .fc .daycal-title {
-	font-weight: var(--font-medium);
+	font-weight: var(--font-semibold);
 	overflow-wrap: anywhere;
 }
 .daycal .fc .daycal-time {
@@ -584,7 +933,7 @@ button.daycal-plain {
 	background: var(--background-primary);
 	box-shadow: var(--shadow-s);
 }
-.daycal .daycal-bubble button {
+.daycal .daycal-bubble button[role='menuitem'] {
 	display: flex;
 	align-items: center;
 	gap: 6px;
@@ -597,21 +946,36 @@ button.daycal-plain {
 	font-size: var(--font-ui-small);
 	--icon-size: 15px;
 }
-.daycal .daycal-bubble button span {
+.daycal .daycal-bubble button[role='menuitem'] span {
 	display: flex;
 }
 .daycal .daycal-bubble button:focus-visible {
 	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
 }
-.daycal .daycal-bubble button.is-danger {
+.daycal .daycal-bubble button[role='menuitem'].is-danger {
 	color: var(--text-error);
 }
 @media (hover: hover) {
-	.daycal .daycal-bubble button:hover {
+	.daycal .daycal-bubble button[role='menuitem']:hover {
 		background: var(--background-modifier-hover);
 	}
 }
-.daycal.is-narrow .daycal-bubble button {
+.daycal:not(.is-narrow) .daycal-bubble {
+	flex-direction: column;
+	min-width: 190px;
+}
+.daycal:not(.is-narrow) .daycal-bubble button[role='menuitem'] {
+	height: 28px;
+	justify-content: flex-start;
+}
+.daycal-bubble .daycal-swatches {
+	max-width: 180px;
+	padding: 8px 10px;
+}
+.daycal .daycal-bubble button[role='menuitem'].is-chosen {
+	color: var(--text-accent);
+}
+.daycal.is-narrow .daycal-bubble button[role='menuitem'] {
 	flex-direction: column;
 	justify-content: center;
 	gap: 3px;
@@ -885,20 +1249,6 @@ a.daycal-join {
 	-webkit-user-select: none;
 	-webkit-touch-callout: none;
 }
-.is-narrow .fc .fc-timegrid-slot {
-	height: var(--daycal-slot, 30px);
-}
-/* Nothing in a row may hold it open, or pinched rows come out uneven. Labels hang from the hour line. */
-.is-narrow .fc .fc-timegrid-slot:empty::before {
-	content: none;
-}
-.is-narrow .fc .fc-timegrid-slot-label {
-	vertical-align: top;
-}
-.is-narrow .fc .fc-timegrid-slot-label-frame {
-	height: 0;
-	line-height: 1.2;
-}
 .is-narrow .daycal-views {
 	margin: 6px 16px;
 }
@@ -926,7 +1276,7 @@ a.daycal-join {
 .is-narrow .daycal-result-title {
 	font-size: var(--font-ui-medium);
 }
-.daycal-sheet .daycal-calendars label {
+.daycal-sheet .daycal-calendar-name {
 	min-height: 44px;
 }
 .daycal-sheet .modal-content {
@@ -1290,7 +1640,8 @@ body .daycal-sheet.modal select {
 	border-radius: var(--radius-l);
 }
 .is-narrow .daycal-bar h2 {
-	flex-basis: 0;
+	flex: 1 1 0;
+	font-size: var(--font-ui-large);
 }
 .daycal-sheet .daycal-row textarea {
 	padding: 10px 4px;

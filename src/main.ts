@@ -2,7 +2,7 @@ import { debounce, Notice, Platform, Plugin } from 'obsidian';
 import { AgendaNote } from './agenda';
 import { Changes, type Waiting } from './data/changes';
 import type { EventLink } from './data/link';
-import { addDays, formatWhen, webUrl } from './data/model';
+import { addDays, formatWhen, setClock, webUrl } from './data/model';
 import { EventStore } from './data/store';
 import { readDevice, saveDevice } from './device';
 import { Auth, PROTOCOL } from './google/auth';
@@ -47,11 +47,12 @@ export default class DayCal extends Plugin {
 
 	async onload(): Promise<void> {
 		this.settings = readSettings(await this.loadData());
+		setClock(this.settings.clock);
 		this.auth = new Auth(this.app);
 		this.icloud = new ICloudAuth(this.app);
 		this.dav = new Dav(() => this.icloud.login);
 		this.google = new Calendars(new GoogleCalendar((force) => this.auth.token(force)), new ICloudCalendar(this.dav), () => !!this.icloud.login, () => this.store.calendars);
-		this.store = new EventStore(this.app, this.google);
+		this.store = new EventStore(this.app, this.google, () => this.settings.calendarColors);
 		this.notes = new EventNotes(this.app, this.settings);
 		this.editor = new Editor(
 			this.google,
@@ -143,11 +144,18 @@ export default class DayCal extends Plugin {
 		return next;
 	}
 
-	/** Makes a change in turn, and remembers how to take it back. */
-	make(action: () => Promise<Done>): Promise<Done> {
+	/** Changes that were undone, to make again, newest last. */
+	readonly redos: Array<() => Promise<Done>> = [];
+	/** What to run to make a change again. */
+	readonly again = new WeakMap<Done, () => Promise<Done>>();
+	/** Makes a change in turn, and remembers how to take it back. A new change ends what could be made again. */
+	make(action: () => Promise<Done>, redoing = false): Promise<Done> {
 		return this.inTurn(async () => {
 			const done = await action();
-			if (done.undo && this.undos.push(done) > MAX_UNDO) this.undos.shift();
+			if (!done.undo) return done;
+			if (this.undos.push(done) > MAX_UNDO) this.undos.shift();
+			if (!this.again.has(done)) this.again.set(done, action);
+			if (!redoing) this.redos.length = 0;
 			return done;
 		});
 	}
@@ -210,6 +218,7 @@ export default class DayCal extends Plugin {
 
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
+		setClock(this.settings.clock);
 		this.rebuild();
 	}
 

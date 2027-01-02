@@ -9,7 +9,11 @@ export interface Action {
 	icon: string;
 	run: () => void;
 	danger?: boolean;
+	/** Shown as the one in force. */
+	on?: boolean;
 }
+/** Something other than a plain button in a menu. It gets a way to close the menu. */
+export type Extra = (el: HTMLElement, close: () => void) => void;
 
 /** Lifting the finger after a long-press also counts as a click, which would land beside a new menu or sheet and close it. */
 export function skipNextClick(): void {
@@ -57,7 +61,7 @@ export function onHold(area: HTMLElement, held: (event: HTMLElement) => void, dr
 }
 
 /** A small menu above a place on the calendar, or below it when there is no room. Returns a way to close it. */
-export function bubble(host: HTMLElement, at: DOMRect, label: string, actions: Action[], closed: () => void): () => void {
+export function bubble(host: HTMLElement, at: DOMRect, label: string, actions: Array<Action | Extra>, closed: () => void): () => void {
 	const el = host.createDiv({ cls: 'daycal-bubble', attr: { role: 'menu', 'aria-label': label } });
 	const close = () => {
 		if (!el.isConnected) return;
@@ -69,8 +73,13 @@ export function bubble(host: HTMLElement, at: DOMRect, label: string, actions: A
 	const outside = (e: Event) => {
 		if (!el.contains(e.target as Node)) close();
 	};
-	for (const { name, icon, run, danger } of actions) {
-		const b = el.createEl('button', { cls: danger ? 'is-danger' : '', attr: { role: 'menuitem' } });
+	for (const action of actions) {
+		if (typeof action === 'function') {
+			action(el, close);
+			continue;
+		}
+		const { name, icon, run, danger, on } = action;
+		const b = el.createEl('button', { cls: [danger && 'is-danger', on && 'is-chosen'].filter((c) => !!c).join(' '), attr: { role: 'menuitem', ...(on === undefined ? {} : { 'aria-current': String(on) }) } });
 		setIcon(b.createSpan({ attr: { 'aria-hidden': 'true' } }), icon);
 		b.createSpan({ text: name });
 		b.addEventListener('click', () => {
@@ -80,9 +89,9 @@ export function bubble(host: HTMLElement, at: DOMRect, label: string, actions: A
 	}
 	el.addEventListener('keydown', (e) => {
 		if (e.key === 'Escape') close();
-		else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-			const all = Array.from(el.children) as HTMLElement[];
-			const next = all.indexOf(activeDocument.activeElement as HTMLElement) + (e.key === 'ArrowRight' ? 1 : -1);
+		else if (/^Arrow/.test(e.key)) {
+			const all = Array.from(el.querySelectorAll('button'));
+			const next = all.indexOf(activeDocument.activeElement as HTMLButtonElement) + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1);
 			all[(next + all.length) % all.length]?.focus();
 		} else return;
 		e.preventDefault();

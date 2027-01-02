@@ -8,7 +8,7 @@ const waiting = () => page.locator('.daycal-waiting');
 const title = (root = area) => page.locator(root).getByLabel('Title', { exact: true });
 
 await a.open(); await a.signIn();
-if (!phone) await page.locator('[data-view=timeGridDay]').click();
+if (!phone) await page.keyboard.press('d');
 await grid('Club meeting').waitFor({ state: 'attached' }); await settle(); await scrollTo('08:00');
 await line(true);
 const before = await writes();

@@ -12,7 +12,8 @@ try {
   await shot('signed-out');
   await a.signIn();
   await sleep(1500);
-  const view = (v) => page.locator(`[data-view=${v}]`).click();
+  const keys = { timeGridDay: 'd', timeGridWeek: 'w', dayGridMonth: 'm', agenda: 'a' };
+  const view = (v) => (phone ? page.locator(`[data-view=${v}]`).click() : page.keyboard.press(keys[v]));
   for (const dark of [false, true]) {
     await theme(page, dark);
     const t = dark ? 'dark' : 'light';

@@ -4,6 +4,7 @@ export const NO_TITLE = '(No title)';
 export interface Guest {
 	name: string;
 	status: string;
+	optional?: boolean;
 }
 export interface CalEvent {
 	id: string;
@@ -27,6 +28,12 @@ export interface CalEvent {
 	reminders?: number[];
 	/** Ticked off, for events that are tasks. */
 	done?: boolean;
+	/** Doesn't take up time. */
+	free?: boolean;
+	/** Left out when it's the calendar's usual. */
+	visibility?: 'public' | 'private';
+	/** The same in every calendar that holds a copy of an invitation. */
+	uid?: string;
 	etag?: string;
 	/** Why the event itself can't be changed, apart from its calendar being view only. */
 	fixed?: string;
@@ -60,7 +67,7 @@ export interface GoogleEvent {
 	recurrence?: string[];
 	hangoutLink?: string;
 	attendeesOmitted?: boolean;
-	attendees?: Array<{ email?: string; displayName?: string; responseStatus?: string; self?: boolean; resource?: boolean }>;
+	attendees?: Array<{ email?: string; displayName?: string; responseStatus?: string; self?: boolean; resource?: boolean; optional?: boolean }>;
 	conferenceData?: {
 		conferenceSolution?: { name?: string };
 		createRequest?: { status?: { statusCode?: string } };
@@ -84,11 +91,17 @@ export const DONE = 'daycalDone';
 /** The parts of an event the plugin reads, so Google sends nothing more. */
 export const EVENT_FIELDS =
 	'id,etag,status,eventType,locked,guestsCanModify,organizer(self),originalStartTime,iCalUID,summary,description,location,colorId,transparency,visibility,start,end,recurringEventId,recurrence,hangoutLink,' +
-	'attendees(email,displayName,responseStatus,self,resource),' +
+	'attendees(email,displayName,responseStatus,self,resource,optional),' +
 	'conferenceData(conferenceSolution/name,createRequest/status/statusCode,entryPoints(entryPointType,uri)),attachments(title,fileUrl),reminders,extendedProperties/private';
 
 /** Google's own event colors, by colorId, as its apps show them. */
-const EVENT_COLORS = ['', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#039be5', '#616161', '#3f51b5', '#0b8043', '#d50000'];
+export const EVENT_COLORS: ReadonlyArray<readonly [name: string, color: string]> = [
+	['', ''], ['Lavender', '#7986cb'], ['Sage', '#33b679'], ['Grape', '#8e24aa'], ['Flamingo', '#e67c73'], ['Banana', '#f6bf26'],
+	['Tangerine', '#f4511e'], ['Peacock', '#039be5'], ['Graphite', '#616161'], ['Blueberry', '#3f51b5'], ['Basil', '#0b8043'], ['Tomato', '#d50000'],
+];
+export const eventColor = (colorId: unknown): string => EVENT_COLORS[Number(colorId ?? 0)]?.[1] ?? '';
+/** Google's number for a color, or null for the calendar's own. */
+export const colorIdOf = (color: string | undefined): string | null => (color ? String(EVENT_COLORS.findIndex(([, c]) => c === color)) : null);
 
 /** The API still reports calendars in Google's old palette. From Google Calendar Tasks Sync (MIT). */
 const MODERN: Record<string, string> = {
@@ -125,11 +138,14 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 		...(e.description ? { description: e.description } : {}),
 		...(e.location ? { location: e.location } : {}),
 		...(e.recurringEventId || e.recurrence ? { seriesId: e.recurringEventId ?? e.id } : {}),
-		...(e.colorId && EVENT_COLORS[Number(e.colorId)] ? { color: EVENT_COLORS[Number(e.colorId)] } : {}),
+		...(eventColor(e.colorId) ? { color: eventColor(e.colorId) } : {}),
+		...(e.transparency === 'transparent' ? { free: true } : {}),
+		...(shownTo(e.visibility) ? { visibility: shownTo(e.visibility) } : {}),
 		...(people.length
 			? {
 					reply: people.find((p) => p.self)?.responseStatus,
-					guests: people.map((p) => ({ name: p.displayName || p.email || 'Guest', status: p.responseStatus ?? 'needsAction' })),
+					guests: people.map((p) => ({ name: p.displayName || p.email || 'Guest', status: p.responseStatus ?? 'needsAction', ...(p.optional ? { optional: true } : {}) })),
+					...(e.iCalUID ? { uid: e.iCalUID } : {}),
 				}
 			: {}),
 		...(meeting ? { meeting } : made === 'pending' ? { meet: 'pending' as const } : made === 'failure' ? { meet: 'failed' as const } : {}),
@@ -140,6 +156,9 @@ export function fromGoogle(calendarId: string, e: GoogleEvent, defaultReminders:
 		...(whyFixed(e) ? { fixed: whyFixed(e) } : {}),
 	};
 }
+
+/** Google treats confidential like private. */
+export const shownTo = (v: unknown): CalEvent['visibility'] => (v === 'public' ? v : v === 'private' || v === 'confidential' ? 'private' : undefined);
 
 function whyFixed(e: GoogleEvent): string {
 	if (e.fixed) return e.fixed;
@@ -177,11 +196,18 @@ export function overlaps(e: CalEvent, from: Date, to: Date): boolean {
 }
 
 const formats = new Map<string, Intl.DateTimeFormat>();
+export type Clock = '' | '12' | '24';
+let clock: Clock = '';
+/** Sets how hours are written. Empty follows the device. */
+export function setClock(to: Clock): void {
+	clock = to;
+	formats.clear();
+}
 /** Same as `toLocaleString`, which makes a formatter on every call. That is too slow for a hundred events per redraw. */
 export function format(d: Date, options: Intl.DateTimeFormatOptions): string {
 	const key = JSON.stringify(options);
 	let f = formats.get(key);
-	if (!f) formats.set(key, (f = new Intl.DateTimeFormat([], options)));
+	if (!f) formats.set(key, (f = new Intl.DateTimeFormat([], { ...options, ...(clock && options.hour ? { hourCycle: clock === '24' ? 'h23' : 'h12' } : {}) })));
 	return f.format(d);
 }
 /** Call when the device's time zone has changed. */

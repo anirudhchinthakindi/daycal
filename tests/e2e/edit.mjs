@@ -6,7 +6,7 @@ const { phone, release, out, a, count, shot, check, is, p, saved, one, mail, wri
 await theme(page, false);
 await a.open();
 await a.signIn();
-if (!phone) await page.locator('[data-view=timeGridDay]').click();
+if (!phone) await page.keyboard.press('d');
 await grid('Club meeting').waitFor({ state: 'attached' });
 await settle();
 
@@ -295,7 +295,7 @@ await check('a weekly event can be made, and one date changed alone', async () =
 });
 if (!phone) {
   await check('calendars can be reordered by dragging and with the arrow keys, and the order is kept', async () => {
-    const names = () => page.locator('.daycal-calendar label').allInnerTexts(); const x = await names();
+    const names = () => page.locator('.daycal-calendar-name').allInnerTexts(); const x = await names();
     const g = page.locator('.daycal-calendar .daycal-grip'); const from = await g.nth(0).boundingBox(), to = await g.nth(2).boundingBox();
     await page.mouse.move(from.x + 5, from.y + 5); await page.mouse.down(); await page.mouse.move(to.x + 5, to.y + to.height, { steps: 12 }); await page.mouse.up(); await sleep(300);
     is(await names(), [x[1], x[2], x[0], ...x.slice(3)], 'dragged');
@@ -312,7 +312,7 @@ if (!phone) {
     await page.keyboard.press('Shift+?'); await page.getByText('Keyboard shortcuts').last().waitFor(); await sleep(200); await shot('keys'); await page.keyboard.press('Escape'); await sleep(200); is(await page.locator('.daycal-keys').count(), 0);
   });
   await check('C makes an event, but not while typing', async () => {
-    await reset(); await page.locator('.daycal-status').click(); await page.keyboard.press('c');
+    await reset(); await page.locator('.daycal-bar h2').click(); await page.keyboard.press('c');
     const t = page.locator(area).getByLabel('Title', { exact: true }); await t.waitFor(); await page.keyboard.type('cat'); is(await t.inputValue(), 'cat'); await reset();
   });
   await theme(page, true); await openEvent('Theirs').catch(() => {}); await button('Edit').click().catch(() => {}); await sleep(400); await shot('edit-dark'); await reset();

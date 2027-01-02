@@ -18,31 +18,44 @@ export const dragging: typeof interactionPlugin = {
 	),
 };
 
-/** Days on screen, and days drawn beyond each edge so there is something to slide to. */
-export const SLIDING: Record<string, { days: number; spare: number }> = {
-	timeGridDay: { days: 1, spare: 3 },
-	threeDay: { days: 3, spare: 6 },
-	timeGridWeek: { days: 7, spare: 7 },
-};
+/** The view with this many days side by side. */
+export const daysView = (n: number): string => ({ 1: 'timeGridDay', 3: 'threeDay', 7: 'timeGridWeek' })[n] ?? `days${n}`;
+/** Days on screen, and days drawn beyond each edge so there is something to slide to. Days that are left out don't count. */
+export const SLIDING: Record<string, { days: number; spare: number }> = Object.fromEntries(
+	Array.from({ length: 9 }, (_, i) => i + 1).map((days) => [daysView(days), { days, spare: Math.max(days, days === 3 ? 6 : 3) }]),
+);
+/** The same for a view that may leave out weekends. Any seven days hold five others. */
+export const sizeOf = (type: string, weekdays: boolean): { days: number; spare: number } | null =>
+	weekdays && type === 'timeGridWeek' ? { days: 5, spare: 5 } : (SLIDING[type] ?? null);
+
 /** FullCalendar already draws days around a month this way. Its range for the other views has no option, only this class. */
-export const sliding: typeof timeGridPlugin = {
+export const sliding = (weekdays: boolean): typeof timeGridPlugin => ({
 	...timeGridPlugin,
 	views: {
 		...timeGridPlugin.views,
 		...Object.fromEntries(
-			Object.entries(SLIDING).map(([type, { days, spare }]) => [
-				type,
-				{
-					type: 'timeGrid',
-					duration: { days },
-					dateAlignment: 'day',
-					dateProfileGeneratorClass: class extends DateProfileGenerator {
-						buildRenderRange(range: { start: Date; end: Date }) {
-							return { start: addMarkerDays(range.start, -spare), end: addMarkerDays(range.end, spare) };
-						}
+			Object.keys(SLIDING).map((type) => {
+				const { days, spare } = sizeOf(type, weekdays) as { days: number; spare: number };
+				return [
+					type,
+					{
+						type: 'timeGrid',
+						dayCount: days,
+						dateAlignment: 'day',
+						dateProfileGeneratorClass: class extends DateProfileGenerator {
+							/** Goes some days further, without counting the ones that are left out. */
+							private out(from: Date, by: 1 | -1): Date {
+								let at = from;
+								for (let left = spare; left > 0; at = addMarkerDays(at, by)) if (!this.isHiddenDay(by > 0 ? at : addMarkerDays(at, -1))) left--;
+								return at;
+							}
+							buildRenderRange(range: { start: Date; end: Date }) {
+								return { start: this.out(range.start, -1), end: this.out(range.end, 1) };
+							}
+						},
 					},
-				},
-			]),
+				];
+			}),
 		),
 	},
-};
+});

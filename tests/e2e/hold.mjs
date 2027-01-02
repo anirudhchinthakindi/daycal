@@ -3,7 +3,7 @@ import { sleep, theme } from './app.mjs';
 import { start } from './kit.mjs';
 const { a, page, p, phone, check, is, one, saved, hours, grid, settle, scrollTo, reset, touch, line, laneTop, slot, answer, writes, mail, shot, finish } = await start('hold', 9341);
 const menu = page.locator('.daycal-bubble');
-const names = () => menu.locator('button').allInnerTexts();
+const names = () => menu.getByRole('menuitem').allInnerTexts();
 const act = async (name) => { const b = menu.getByRole('menuitem', { name, exact: true }); if (!phone) return b.click(); const r = await b.boundingBox(); await touch([[r.x + r.width / 2, r.y + r.height / 2]]); await sleep(150); };
 const press = async (x, y) => (phone ? touch([[x, y]], { hold: 650 }) : page.mouse.click(x, y, { button: 'right' }));
 const hold = async (title) => { const b = await grid(title).boundingBox(); await press(b.x + 40, b.y + Math.min(12, b.height / 2)); await menu.waitFor(); await sleep(450); };
@@ -11,12 +11,12 @@ const at = async (time) => [(await page.locator('.daycal-pane').boundingBox()).x
 const clear = () => p(() => document.querySelectorAll('.notice, .daycal-toast').forEach((n) => n.remove()));
 await theme(page, false);
 await a.open(); await a.signIn();
-if (!phone) await page.locator('[data-view=timeGridDay]').click();
+if (!phone) await page.keyboard.press('d');
 await grid('Club meeting').waitFor({ state: 'attached' }); await settle();
 
 await check('the menu sits above the event, which lights up, and nothing opens or changes', async () => {
   const n = await writes(); await scrollTo('06:00'); await hold('Darkroom session'); await shot('menu');
-  is(await names(), ['Cut', 'Copy', 'Duplicate', 'Delete']);
+  is(await names(), ['Cut', 'Copy', 'Duplicate', ...(phone ? [] : ['Mark as free']), 'Delete']);
   const m = await menu.boundingBox(), e = await grid('Darkroom session').boundingBox();
   is([m.y + m.height <= e.y, m.x >= 0, await p(() => document.querySelectorAll('[data-held]').length)], [true, true, 1]);
   is(await page.locator('.daycal-sheet, .daycal-side.is-open').count(), 0, 'opened'); is(await writes(), n);

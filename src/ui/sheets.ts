@@ -1,9 +1,12 @@
-import { Modal, Platform, setIcon } from 'obsidian';
+import { type App, Modal, setIcon } from 'obsidian';
 import type { Waiting } from '../data/changes';
 import { type CalEvent, formatWhen } from '../data/model';
+import type { CalendarEntry } from '../google/google';
+import { isICloud } from '../icloud/icloud';
 import type DayCal from '../main';
 import { button as plainButton, dragRow } from './checklist';
 import { renderBookingPages } from './booking';
+import { type Command, keyText } from './commands';
 import { choose } from './dialogs';
 import type { CalendarView } from './view';
 
@@ -99,73 +102,97 @@ export class CalendarsSheet extends Modal {
 	}
 
 	onOpen(): void {
-		renderCalendarList(this.contentEl.createDiv({ cls: 'daycal-calendars' }), this.view);
+		this.view.calendarsSheet = this;
+		const list = this.contentEl.createDiv({ cls: 'daycal-calendars' });
+		const draw = () => renderCalendarList(list, this.view);
+		draw();
+		this.stop = this.view.store.listen(draw);
 		renderBookingPages(this.contentEl.createDiv(), this.view.bookingPages);
+	}
+	private stop = () => {};
+	onClose(): void {
+		this.stop();
+		this.view.calendarsSheet = null;
+		this.contentEl.empty();
 	}
 }
 
+/** The calendars under the account they belong to. Each has an eye to show or hide it, and its name opens it. */
 export function renderCalendarList(el: HTMLElement, view: CalendarView): void {
 	const { calendars, hidden } = view.store;
-	const signature = JSON.stringify([calendars, [...hidden]]);
+	const usual = view.defaultCalendar;
+	const signature = JSON.stringify([calendars, [...hidden], usual]);
 	if (el.dataset.shown === signature || el.querySelector('.is-dragged')) return;
 	el.dataset.shown = signature;
 	el.empty();
-	for (const c of calendars) {
-		const line = el.createDiv({ cls: 'daycal-calendar', attr: { 'data-id': c.id } });
-		const row = line.createEl('label');
-		const box = row.createEl('input', { type: 'checkbox' });
-		box.checked = !hidden.has(c.id);
-		// The border too, so a calendar that's turned off still shows its color.
-		for (const part of ['color', 'color-hover', 'border-color', 'border-color-hover']) box.style.setProperty(`--checkbox-${part}`, c.color);
-		box.addEventListener('change', () => view.setShown(c.id, box.checked));
-		row.createSpan({ text: c.name });
-		const grip = plainButton(line, { cls: 'clickable-icon daycal-grip', attr: { 'aria-label': `Move ${c.name}. Drag, or use the up and down arrows.` } });
-		setIcon(grip, 'grip-vertical');
-		const shift = (by: 1 | -1) => {
-			const other = by < 0 ? line.previousElementSibling : line.nextElementSibling;
-			// The neighbor moves, not this row, which would otherwise lose the pointer and the focus.
-			if (other && by < 0) line.after(other);
-			else if (other) line.before(other);
-			return !!other;
-		};
-		const done = () => view.store.setOrder(Array.from(el.children, (x) => (x as HTMLElement).dataset.id as string));
-		dragRow(grip, line, shift, done);
-		grip.addEventListener('keydown', (e) => {
-			if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-			e.preventDefault();
-			if (!shift(e.key === 'ArrowUp' ? -1 : 1)) return;
-			done();
-			// The list was drawn again.
-			Array.from(el.querySelectorAll<HTMLElement>('[data-id]')).find((x) => x.dataset.id === c.id)?.querySelector('button')?.focus();
-		});
+	const owner = calendars.find((c) => c.primary)?.id ?? '';
+	const groups: Array<[string, CalendarEntry[]]> = [
+		[owner.includes('@') ? owner : 'Google', calendars.filter((c) => !isICloud(c.id))],
+		['iCloud', calendars.filter((c) => isICloud(c.id))],
+	];
+	const rows = () => Array.from(el.querySelectorAll<HTMLElement>('[data-id]'));
+	for (const [name, list] of groups) {
+		if (!list.length) continue;
+		el.createEl('h3', { text: name });
+		const box = el.createDiv();
+		for (const c of list) {
+			const shown = !hidden.has(c.id);
+			const line = box.createDiv({ cls: `daycal-calendar${shown ? '' : ' is-hidden'}${c.id === usual ? ' is-default' : ''}`, attr: { 'data-id': c.id } });
+			line.style.setProperty('--daycal-color', c.color);
+			const open = plainButton(line, { cls: 'daycal-calendar-name', attr: { title: c.name } });
+			open.createSpan({ cls: 'daycal-square', attr: { 'aria-hidden': 'true' } });
+			open.createSpan({ text: c.name });
+			if (c.id === usual) open.createSpan({ cls: 'daycal-faint', text: 'Default' });
+			open.addEventListener('click', () => void view.openUpcoming(c.id));
+			const grip = plainButton(line, { cls: 'clickable-icon daycal-grip', attr: { 'aria-label': `Move ${c.name}. Drag, or use the up and down arrows.` } });
+			setIcon(grip, 'grip-vertical');
+			const eye = plainButton(line, { cls: 'clickable-icon daycal-eye', attr: { 'aria-label': `Show ${c.name}`, 'aria-pressed': String(shown) } });
+			setIcon(eye, shown ? 'eye' : 'eye-off');
+			eye.addEventListener('click', () => {
+				view.setShown(c.id, !shown);
+				// The list was drawn again.
+				rows().find((x) => x.dataset.id === c.id)?.querySelector<HTMLElement>('.daycal-eye')?.focus();
+			});
+			const shift = (by: 1 | -1) => {
+				const other = by < 0 ? line.previousElementSibling : line.nextElementSibling;
+				// The neighbor moves, not this row, which would otherwise lose the pointer and the focus.
+				if (other && by < 0) line.after(other);
+				else if (other) line.before(other);
+				return !!other;
+			};
+			const done = () => view.store.setOrder(rows().map((x) => x.dataset.id as string));
+			dragRow(grip, line, shift, done);
+			grip.addEventListener('keydown', (e) => {
+				if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+				e.preventDefault();
+				if (!shift(e.key === 'ArrowUp' ? -1 : 1)) return;
+				done();
+				rows().find((x) => x.dataset.id === c.id)?.querySelector<HTMLElement>('.daycal-grip')?.focus();
+			});
+		}
 	}
 }
 
-const SHORTCUTS: Array<[string, string]> = [
-	['T', 'Go to today'],
-	['D, W, M or A', 'Day, week, month or agenda'],
-	['← or K', 'Go back'],
-	['→ or J', 'Go forward'],
-	['C', 'Create an event'],
-	['E', 'Edit the open event'],
-	['Delete', 'Delete the open event'],
-	['⌘X, ⌘C', 'Cut or copy the open event'],
-	['⌘V', 'Paste at the mouse pointer'],
-	['⌘D', 'Duplicate the open event'],
-	['⌘Z', 'Undo the last change'],
-	['⌘F, /', 'Search'],
-	['L', 'List your tasks'],
+const MORE: Array<[string, string]> = [
+	['1 to 9', 'Show that many days'],
+	['⇧ click', 'Select several events'],
+	['Double-click', 'Create an event there'],
 	['⌘Enter', 'Save the form'],
 	['Esc', 'Close the panel'],
-	['?', 'Show this list'],
 ];
 
 export class ShortcutsModal extends Modal {
+	constructor(
+		app: App,
+		private commands: Command[],
+	) {
+		super(app);
+	}
 	onOpen(): void {
 		this.setTitle('Keyboard shortcuts');
 		const list = this.contentEl.createEl('dl', { cls: 'daycal-keys' });
-		for (const [keys, text] of SHORTCUTS) {
-			list.createEl('dt').createEl('kbd', { text: Platform.isMacOS ? keys : keys.replace('⌘', 'Ctrl+') });
+		for (const [keys, text] of [...this.commands.flatMap((c): Array<[string, string]> => (c.shown ? [[c.shown, c.name]] : [])), ...MORE]) {
+			list.createEl('dt').createEl('kbd', { text: keyText(keys) });
 			list.createEl('dd', { text });
 		}
 		this.contentEl.createEl('p', { cls: 'daycal-muted', text: 'These work when the calendar is in front and you aren\'t typing.' });

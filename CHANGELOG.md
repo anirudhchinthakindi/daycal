@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.6.0
+
+DayCal now looks and works much more like Notion Calendar.
+
+New look:
+
+- A header with the month in large type, a view menu and buttons that fold both side panels.
+- Events have rounder corners, a stronger color bar and a fuller color. Today's date is in a red square, and the time now is a red pill.
+- The calendar list is grouped by account, with an eye to hide each calendar.
+- The right panel shows a search box, your next event and the main shortcuts when no event is open.
+
+New on the Mac:
+
+- A command menu (Cmd+K) that also goes to a day you type.
+- Any number of days from 1 to 9, without weekends if you like.
+- Shift-click several events to move, recolor or delete them together.
+- Double-click an empty time to create an event.
+- Colors, free or busy and your reply in the right-click menu.
+- Redo (Shift+Cmd+Z), and keys for the next and previous event.
+- Taller or shorter hours, and an all-day row that folds.
+- Add a second time zone from the corner above the hours.
+
+New on both:
+
+- Set an event's color, busy or free, and who can see it. Mark guests as optional.
+- Click a calendar's name for its coming events, its color and to make it the default for new events.
+- Share your availability as text.
+- Settings for 12 or 24-hour time, week numbers and declined events. An invitation that is in several calendars is drawn once.
+
 ## 0.5.2
 
 - The calendar moves more smoothly. Clicking, dragging and refreshing now redraw only the events that changed. Before, every event on screen was drawn again each time.

@@ -1,24 +1,30 @@
 import { Calendar, type CalendarOptions, type EventInput } from '@fullcalendar/core';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import listPlugin from '@fullcalendar/list';
-import { ItemView, type Modifier, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Menu, Notice, Platform, Scope, setIcon, type WorkspaceLeaf } from 'obsidian';
 import { button as plainButton } from './checklist';
 import { askIn, choose, reason } from './dialogs';
-import { Cancelled, type Change, copiedFields, type Done, isSame, preview, type When } from '../google/edit';
+import { type Ask, Cancelled, type Change, copiedFields, type Done, isSame, preview, type When } from '../google/edit';
 import { EventForm, type FormInput, nextHour, whenOf } from './form';
-import { GoogleError, newEventId } from '../google/google';
+import { GoogleError, newEventId, type Send } from '../google/google';
 import { type Alter, describe } from '../data/store';
+import { isICloud } from '../icloud/icloud';
 import { type EventLink, sameEvent } from '../data/link';
 import type DayCal from '../main';
-import { addDays, type CalEvent, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, toDate } from '../data/model';
+import type { Settings } from '../settings';
+import { weekNumber } from '../data/dates';
+import { addDays, type CalEvent, colorIdOf, dayKey, forgetFormats, format, formatWhen, fromGoogle, type GoogleEvent, NO_TITLE, time, toDate } from '../data/model';
 import { type Field, pressable, renderEvent, type Spot } from './panel';
 import { type ListPane, SearchPane } from './searchpane';
 import { TaskPane } from './taskpane';
 import { renderBookingPages } from './booking';
 import { Slider } from './slide';
-import { type Action, bubble, onHold, skipNextClick } from './hold';
-import { dragging, SLIDING, sliding } from './gridkit';
-import { dayHeading, eventText, twoZones, minutes, roomBelow } from './gridtext';
+import { AvailabilityModal } from './availability';
+import { type Command, CommandMenu, keyText, ZoneMenu } from './commands';
+import { swatches, UpcomingPane } from './upcoming';
+import { type Action, bubble, type Extra, onHold, skipNextClick } from './hold';
+import { daysView, dragging, sizeOf, SLIDING, sliding } from './gridkit';
+import { dayHeading, eventText, twoZones, minutes, onceEach, roomBelow, wholeHour, zoneName } from './gridtext';
 import { CalendarsSheet, EventSheet, renderCalendarList, ShortcutsModal, WaitingModal } from './sheets';
 import { onPinch, onSidewaysScroll, onSwipe, pages } from './swipe';
 
@@ -30,16 +36,28 @@ const SAVED_VIEW = 'daycal:view';
 const SAVED_CALENDAR = 'daycal:last';
 const UNDO_MS = 8000;
 const SAVED_SLOT = 'daycal:slot';
-/** Height of half an hour on the phone, in pixels. */
-const SLOT = { usual: 30, least: 11, most: 100 };
+/** Height of half an hour, in pixels. */
+const SLOT = { phone: 30, wide: 24, least: 11, most: 100 };
+/** What is folded away on this device. */
+const SAVED_FOLDS = 'daycal:folds';
+interface Folds {
+	left?: boolean;
+	home?: boolean;
+	allDay?: boolean;
+}
+/** Below this width the panel at the right opens only for something to show. */
+const HOME_WIDTH = 1080;
 /** Days drawn beyond the ones that are loaded, so the next page already has its events. */
 const SPARE_DAYS = 14;
 /** With more changed events than this, they are all drawn again at once. */
 const MANY = 60;
 const PHONE_WIDTH = 600;
+/** Rows of all-day events before the rest are counted. */
+const ALL_DAY_ROWS = 6;
 const REFRESH_MS = 60_000;
 
-const WIDE_VIEWS = [['timeGridDay', 'Day'], ['timeGridWeek', 'Week'], ['dayGridMonth', 'Month'], ['agenda', 'Agenda']] as const;
+const WIDE_VIEWS = [['timeGridDay', 'Day', 'd'], ['timeGridWeek', 'Week', 'w'], ['dayGridMonth', 'Month', 'm'], ['agenda', 'Agenda', 'a']] as const;
+const viewName = (type: string) => WIDE_VIEWS.find(([t]) => t === type)?.[1] ?? `${SLIDING[type]?.days} days`;
 const PHONE_VIEWS = [['timeGridDay', 'Day'], ['threeDay', '3-day'], ['agenda', 'Agenda']] as const;
 
 /** The event behind each element on the grid. */
@@ -52,6 +70,8 @@ interface Place {
 }
 const hourFrom = (start: Date): When => ({ start: start.toISOString(), end: new Date(+start + 3_600_000).toISOString(), allDay: false });
 const nineOn = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9);
+
+const whenAt = ({ start, allDay, keepTime }: Place): When => (allDay ? { start: dayKey(start), end: dayKey(addDays(start, 1)), allDay } : hourFrom(keepTime ? nineOn(start) : start));
 
 const keyOf = (e: CalEvent) => `${e.calendarId}/${e.id}`;
 const isPast = (e: CalEvent) => toDate(e.end) < new Date();
@@ -75,6 +95,10 @@ export class CalendarView extends ItemView {
 	private moving = false;
 	private miniMonth = new Date();
 	private selected: CalEvent | null = null;
+	/** Events chosen together, to change all at once. */
+	private picked = new Map<string, CalEvent>();
+	private readonly commands: Command[];
+	private folds: Folds = {};
 	private sheet: EventSheet | null = null;
 	private form: EventForm | null = null;
 	/** Search results or tasks, kept while one of their events is open. */
@@ -98,50 +122,98 @@ export class CalendarView extends ItemView {
 		private plugin: DayCal,
 	) {
 		super(leaf);
-		this.scope = new Scope(this.app.scope);
-		const key = (name: string, action: () => void, modifiers: Modifier[] | null = []) =>
-			this.scope?.register(modifiers, name, (e) => {
-				if (e.isComposing || (e.target as HTMLElement).closest?.('input:not([type=checkbox]), textarea, select, [contenteditable=true]')) return;
-				action();
-				return false;
-			});
-		key('t', () => this.goTo(new Date()));
-		key('d', () => this.show('timeGridDay'));
-		key('w', () => this.show('timeGridWeek'));
-		key('m', () => this.show('dayGridMonth'));
-		key('a', () => this.show('agenda'));
-		for (const name of ['ArrowLeft', 'k']) key(name, () => this.turn(-1));
-		for (const name of ['ArrowRight', 'j']) key(name, () => this.turn(1));
-		key('/', () => void this.openSearch());
-		key('l', () => void this.openTasks());
-		key('c', () => void this.create());
-		key('e', () => this.onSelected((e) => void this.edit(e)));
-		for (const name of ['Delete', 'Backspace']) key(name, () => this.onSelected((e) => void this.remove(e)));
-		// On a Mac, Ctrl+Z works like Cmd+Z.
-		for (const name of Platform.isMacOS ? ['Mod', 'Ctrl'] as const : ['Mod'] as const) key('z', () => this.form || this.takeBack(), [name]);
-		// From text boxes too, as in any other app.
-		this.scope.register(['Mod'], 'f', () => {
-			void this.openSearch();
-			return false;
-		});
-		const edit = (name: string, run: () => void) =>
-			this.scope?.register(['Mod'], name, (e) => {
-				// Selected text, and boxes being typed in, keep the usual keys.
-				if ((e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable=true]') || activeWindow.getSelection()?.toString()) return;
-				run();
-				return false;
-			});
-		edit('c', () => this.selected && !this.form && this.copy(this.selected, false));
-		edit('x', () => this.onSelected((e) => this.copy(e, true)));
-		edit('d', () => this.selected && !this.form && void this.duplicate(this.selected));
-		edit('v', () => {
-			const spot = this.spotAt(...this.mouse);
-			if (spot) void this.paste(spot);
-			else if (this.clip) new Notice('Point at a day or time, then paste.');
-		});
-		// The keyboard decides which other keys make a question mark.
-		key('?', () => new ShortcutsModal(this.app).open(), null);
-		this.scope.register([], 'Escape', () => this.closeSide());
+		this.folds = (this.app.loadLocalStorage(SAVED_FOLDS) as Folds | null) ?? {};
+		const scope = (this.scope = new Scope(this.app.scope));
+		this.commands = this.makeCommands();
+		const typing = (e: KeyboardEvent) => !!(e.target as HTMLElement).closest?.('input:not([type=checkbox]), textarea, select, [contenteditable=true]');
+		for (const { keys = [], run } of this.commands)
+			for (const [modifiers, name] of keys)
+				scope.register(modifiers, name, (e) => {
+					// Search and the command menu open from text boxes too, as in any other app.
+					const anywhere = modifiers?.[0] === 'Mod' && (name === 'f' || name === 'k');
+					if (!anywhere && (e.isComposing || typing(e))) return;
+					// Selected text keeps the usual keys.
+					if (modifiers?.[0] === 'Mod' && /^[cxvda]$/.test(name) && activeWindow.getSelection()?.toString()) return;
+					run();
+					return false;
+				});
+		scope.register([], 'Escape', () => this.closeSide());
+	}
+
+	/** Everything that has a key or a place in the command menu. */
+	private makeCommands(): Command[] {
+		const flip = (key: 'weekends' | 'declined' | 'weekNumbers') => () => this.set({ [key]: !this.plugin.settings[key] });
+		const undoKeys = Platform.isMacOS ? (['Mod', 'Ctrl'] as const) : (['Mod'] as const);
+		return [
+			{ name: 'Command menu', icon: 'command', shown: '⌘K', keys: [[['Mod'], 'k']], run: () => this.openCommands() },
+			{ name: 'Create event', icon: 'plus', shown: 'C', keys: [[[], 'c']], run: () => void this.create() },
+			{ name: 'Search events', icon: 'search', shown: '⌘F or /', keys: [[[], '/'], [['Mod'], 'f']], run: () => void this.openSearch() },
+			{ name: 'Go to date', icon: 'calendar-search', shown: '.', keys: [[[], '.']], run: () => this.openCommands(true) },
+			{ name: 'Go to today', icon: 'calendar-check', shown: 'T', keys: [[[], 't']], run: () => this.goTo(new Date()) },
+			{ name: 'Go back', icon: 'chevron-left', shown: '← or K', keys: [[[], 'ArrowLeft'], [[], 'k']], run: () => this.turn(-1) },
+			{ name: 'Go forward', icon: 'chevron-right', shown: '→ or J', keys: [[[], 'ArrowRight'], [[], 'j']], run: () => this.turn(1) },
+			{ name: 'Next event', icon: 'arrow-down', shown: 'N', keys: [[[], 'n']], run: () => this.nextEvent(1) },
+			{ name: 'Previous event', icon: 'arrow-up', shown: 'B or ⇧N', keys: [[[], 'b'], [['Shift'], 'n']], run: () => this.nextEvent(-1) },
+			...WIDE_VIEWS.map(([type, name, k]): Command => ({ name: `${name} view`, icon: 'calendar-days', shown: k.toUpperCase(), keys: [[[], k]], run: () => this.show(type) })),
+			...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): Command => ({ name: `Show ${n} days`, icon: 'columns-3', keys: [[[], String(n)]], keysOnly: n === 1 || n === 7, run: () => this.show(daysView(n)) })),
+			{ name: 'Taller hours', icon: 'zoom-in', shown: '+', keys: [[[], '='], [null, '+']], run: () => this.zoom(1.25) },
+			{ name: 'Shorter hours', icon: 'zoom-out', shown: '-', keys: [[[], '-']], run: () => this.zoom(0.8) },
+			{ name: 'Usual height of hours', icon: 'undo-2', shown: '0', keys: [[[], '0']], run: () => this.zoom(0) },
+			{ name: 'Show or hide the sidebar', icon: 'panel-left', shown: '`', keys: [[[], '`']], run: () => this.fold('left') },
+			{ name: 'Show or hide the right panel', icon: 'panel-right', shown: '\\', keys: [[[], '\\']], run: () => this.fold('home') },
+			{ name: 'Show or hide weekends', icon: 'calendar-range', run: flip('weekends') },
+			{ name: 'Show or hide declined events', icon: 'calendar-x', run: flip('declined') },
+			{ name: 'Show or hide week numbers', icon: 'hash', run: flip('weekNumbers') },
+			{ name: 'Choose a second time zone', icon: 'globe', run: () => this.pickZone() },
+			{ name: 'Share availability', icon: 'share', shown: 'S', keys: [[[], 's']], run: () => new AvailabilityModal(this.app, this.store).open() },
+			{ name: 'List your tasks', icon: 'circle-check-big', shown: 'L', keys: [[[], 'l']], run: () => void this.openTasks() },
+			{ name: 'Edit the open event', icon: 'pencil', shown: 'E', keys: [[[], 'e']], run: () => this.onSelected((e) => void this.edit(e)) },
+			{
+				name: 'Delete the selected events', icon: 'trash-2', shown: 'Delete', keys: [[[], 'Delete'], [[], 'Backspace']],
+				run: () => (this.picked.size ? void this.removeAll() : this.onSelected((e) => void this.remove(e))),
+			},
+			{ name: 'Cut the open event', icon: 'scissors', shown: '⌘X', keys: [[['Mod'], 'x']], run: () => this.onSelected((e) => this.copy(e, true)) },
+			{ name: 'Copy the open event', icon: 'copy', shown: '⌘C', keys: [[['Mod'], 'c']], run: () => this.selected && !this.form && this.copy(this.selected, false) },
+			{
+				name: 'Paste at the mouse pointer', icon: 'clipboard-paste', shown: '⌘V', keys: [[['Mod'], 'v']], keysOnly: true,
+				run: () => {
+					const spot = this.spotAt(...this.mouse);
+					if (spot) void this.paste(spot);
+					else if (this.clip) new Notice('Point at a day or time, then paste.');
+				},
+			},
+			{ name: 'Duplicate the open event', icon: 'copy-plus', shown: '⌘D', keys: [[['Mod'], 'd']], run: () => this.selected && !this.form && void this.duplicate(this.selected) },
+			{ name: 'Select every event on screen', icon: 'list-checks', shown: '⌘A', keys: [[['Mod'], 'a']], run: () => this.pickAll() },
+			// On a Mac, Ctrl+Z works like Cmd+Z.
+			{ name: 'Undo the last change', icon: 'undo-2', shown: '⌘Z', keys: undoKeys.map((m) => [[m], 'z']), run: () => this.form || this.takeBack() },
+			{ name: 'Redo the last change', icon: 'redo-2', shown: '⇧⌘Z', keys: undoKeys.map((m) => [[m, 'Shift'], 'z']), run: () => this.form || this.redo() },
+			{ name: 'Open settings', icon: 'settings', run: () => this.plugin.openSettings() },
+			// The keyboard decides which other keys make a question mark.
+			{ name: 'All keyboard shortcuts', icon: 'keyboard', shown: '?', keys: [[null, '?']], run: () => this.openShortcuts() },
+		];
+	}
+	private openCommands(daysOnly = false): void {
+		new CommandMenu(this.app, this.commands.filter((c) => c.name !== 'Command menu'), (d) => this.goTo(d), daysOnly).open();
+	}
+	private openShortcuts(): void {
+		new ShortcutsModal(this.app, this.commands).open();
+	}
+	/** Changes settings that the calendar shows. */
+	private set(change: Partial<Settings>): void {
+		Object.assign(this.plugin.settings, change);
+		void this.plugin.saveSettings();
+	}
+	private fold(part: keyof Folds): void {
+		this.folds = { ...this.folds, [part]: !this.folds[part] };
+		this.app.saveLocalStorage(SAVED_FOLDS, this.folds);
+		if (this.phone && part !== 'allDay') return;
+		if (part === 'allDay') this.calendar?.setOption('dayMaxEventRows', this.folds.allDay ? 1 : ALL_DAY_ROWS);
+		this.contentEl.toggleClass('is-all-day-folded', !!this.folds.allDay);
+		this.contentEl.toggleClass('no-left', !!this.folds.left);
+		if (!this.els.side.hasClass('is-open')) this.renderHome();
+	}
+	private pickZone(): void {
+		new ZoneMenu(this.app, this.plugin.settings.secondZone, (secondZone) => this.set({ secondZone })).open();
 	}
 
 	getViewType(): string {
@@ -158,7 +230,10 @@ export class CalendarView extends ItemView {
 		const watcher = (this.watcher = new ResizeObserver(() => {
 			if (!this.contentEl.clientWidth) return;
 			if (this.isNarrow() !== this.phone) this.build();
-			else this.fit();
+			else {
+				if (!this.els.side.hasClass('is-open')) this.renderHome();
+				this.fit();
+			}
 		}));
 		watcher.observe(this.contentEl);
 		this.build();
@@ -206,6 +281,7 @@ export class CalendarView extends ItemView {
 	build(): void {
 		const date = this.calendar?.getDate();
 		const view = this.calendar?.view.type;
+		const scrolled = this.hoursBox()?.scrollTop;
 		this.slider?.stop();
 		this.slider = null;
 		this.measured = '';
@@ -223,41 +299,57 @@ export class CalendarView extends ItemView {
 		el.toggleClass('is-narrow', this.phone);
 
 		const make = (parent: HTMLElement, cls: string) => parent.createDiv({ cls: `daycal-${cls}` });
+		el.toggleClass('no-left', !this.phone && !!this.folds.left);
+		el.toggleClass('is-all-day-folded', !!this.folds.allDay);
 		const left = this.phone ? createDiv() : make(el, 'left');
 		const mini = make(left, 'mini');
-		left.createEl('h3', { text: 'Calendars' });
 		const calendars = make(left, 'calendars');
 		renderBookingPages(left, this.plugin.settings.bookingPages);
-		plainButton(left, { text: 'Keyboard shortcuts', cls: 'daycal-plus' }).addEventListener('click', () => new ShortcutsModal(this.app).open());
+		const foot = make(left, 'foot');
+		for (const [text, icon, run] of [['Share availability', 'share', () => new AvailabilityModal(this.app, this.store).open()], ['Keyboard shortcuts', 'keyboard', () => this.openShortcuts()]] as const) {
+			const b = plainButton(foot, { cls: 'daycal-row-button' });
+			setIcon(b.createSpan({ attr: { 'aria-hidden': 'true' } }), icon);
+			b.createSpan({ text });
+			b.addEventListener('click', run);
+		}
 		const main = make(el, 'main');
 		const bar = make(main, 'bar');
-		const title = bar.createEl('h2', { attr: { 'aria-live': 'polite' } });
-		const button = (label: string, icon: string, run: () => void) => {
-			const b = bar.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
+		const button = (label: string, icon: string, run: (at: HTMLElement) => void) => {
+			const b = plainButton(bar, { cls: 'clickable-icon', attr: { 'aria-label': label } });
 			setIcon(b, icon);
-			b.addEventListener('click', run);
+			b.addEventListener('click', () => run(b));
+			return b;
 		};
-		if (!this.phone) {
-			button('Previous', 'chevron-left', () => this.turn(-1));
-			button('Next', 'chevron-right', () => this.turn(1));
-		}
-		bar.createEl('button', { text: 'Today', cls: 'daycal-plain' }).addEventListener('click', () => this.goTo(new Date()));
-		const wide = this.phone ? null : make(bar, 'views');
+		if (!this.phone) button('Show or hide the sidebar', 'panel-left', () => this.fold('left'));
+		const title = bar.createEl('h2', { attr: { 'aria-live': 'polite' } });
+		const status = make(this.phone ? createDiv() : bar, 'status');
+		const today = () => bar.createEl('button', { text: 'Today', cls: 'daycal-plain' }).addEventListener('click', () => this.goTo(new Date()));
+		if (this.phone) today();
 		button('Search events', 'search', () => void this.openSearch());
 		if (this.hasTasks) button('Tasks', 'circle-check-big', () => void this.openTasks());
 		if (this.phone) button('Choose calendars', 'list-checks', () => new CalendarsSheet(this).open());
 		button('Create event', 'plus', () => void this.create());
-		const status = make(main, 'status');
 		const strip = make(main, 'strip');
+		let views: HTMLElement;
+		if (this.phone) {
+			bar.after(status);
+			views = createDiv({ cls: 'daycal-views', attr: { role: 'group', 'aria-label': 'View' } });
+			for (const [type, name] of PHONE_VIEWS) views.createEl('button', { text: name, attr: { 'data-view': type } }).addEventListener('click', () => this.show(type));
+		} else {
+			const pick = plainButton(bar, { cls: 'daycal-plain daycal-view-menu', attr: { 'aria-haspopup': 'menu' } });
+			views = pick.createSpan();
+			setIcon(pick.createSpan({ attr: { 'aria-hidden': 'true' } }), 'chevron-down');
+			pick.addEventListener('click', () => this.viewMenu(pick));
+			today();
+			button('Previous', 'chevron-left', () => this.turn(-1));
+			button('Next', 'chevron-right', () => this.turn(1));
+			button('Show or hide the right panel', 'panel-right', () => this.fold('home')).addClass('daycal-home-button');
+		}
 		const pane = make(main, 'pane');
 		const grid = make(pane, 'grid');
-		const views = wide ?? make(main, 'views');
+		if (this.phone) main.append(views);
 		const side = el.createEl('aside', { cls: 'daycal-side' });
 		this.els = { title, status, strip, mini, calendars, pane, grid, side, views };
-
-		views.setAttrs({ role: 'group', 'aria-label': 'View' });
-		for (const [type, name] of this.phone ? PHONE_VIEWS : WIDE_VIEWS)
-			views.createEl('button', { text: name, attr: { 'data-view': type } }).addEventListener('click', () => this.show(type));
 
 		if (!this.plugin.auth.login) this.showSignedOut();
 		this.calendar = new Calendar(grid, this.options(view, date));
@@ -265,8 +357,8 @@ export class CalendarView extends ItemView {
 		// The grid also changes width when the side panel opens.
 		this.watcher?.observe(pane);
 		const slider = (this.slider = new Slider(pane, grid, {
-			size: () => SLIDING[this.calendar?.view.type ?? ''] ?? null,
-			shift: (by) => this.calendar?.gotoDate(addDays(this.first(), by)),
+			size: () => sizeOf(this.calendar?.view.type ?? '', !this.plugin.settings.weekends),
+			shift: (by) => this.calendar?.gotoDate(this.step(this.first(), by)),
 			resized: () => this.calendar?.updateSize(),
 		}));
 		this.onDates();
@@ -281,80 +373,117 @@ export class CalendarView extends ItemView {
 			const event = (e.target as HTMLElement).closest<HTMLElement>('.fc-event');
 			if (event) return this.eventMenu(event);
 			const spot = this.spotAt(e.clientX, e.clientY);
-			if (spot) this.emptyMenu(new DOMRect(e.clientX, e.clientY), spot, () => void this.create(spot.allDay ? { start: dayKey(spot.start), end: dayKey(addDays(spot.start, 1)), allDay: true } : hourFrom(spot.keepTime ? nineOn(spot.start) : spot.start)));
+			if (spot) this.emptyMenu(new DOMRect(e.clientX, e.clientY), spot, () => void this.create(whenAt(spot)));
 		});
+		grid.addEventListener('dblclick', (e) => {
+			if (this.phone || (e.target as HTMLElement).closest('.fc-event, a, button, .fc-popover')) return;
+			const spot = this.spotAt(e.clientX, e.clientY);
+			if (spot) void this.create(whenAt(spot));
+		});
+		this.zoomHours(pane, grid);
 		if (this.phone) {
 			// Obsidian leaves swipes alone inside elements marked this way, so its sidebars stay shut.
 			pane.dataset.ignoreSwipe = strip.dataset.ignoreSwipe = 'true';
 			const paging = pages(pane, grid, turn);
 			onSwipe(pane, () => (slider.on ? slider.touch() : paging));
-			this.pinchHours(pane, grid);
 			const weeks = pages(strip, strip, (d) => this.calendar?.gotoDate(addDays(this.first(), 7 * d)));
 			onSwipe(strip, () => weeks);
 		}
+		const hours = this.hoursBox();
+		if (hours && scrolled !== undefined) hours.scrollTop = scrolled;
 		this.update();
 		if (this.form) this.placeForm();
 		else if (this.selected && !this.phone) this.showEvent(this.selected);
+		else if (this.picked.size) this.showPicked();
+		else this.renderHome();
 	}
 
-	/** Pinching makes the hours taller or shorter, and keeps the time under the fingers where it is. */
-	private pinchHours(pane: HTMLElement, grid: HTMLElement): void {
+	private hoursBox(): HTMLElement | null {
+		return this.els?.grid.querySelector<HTMLElement>('.fc-timegrid-body')?.closest<HTMLElement>('.fc-scroller') ?? null;
+	}
+	/** Makes the hours some times as tall. With 0, as tall as they usually are. Replaced once there is a grid. */
+	private zoom: (scale: number) => void = () => {};
+
+	/** Pinching, on a phone or a trackpad, makes the hours taller or shorter and keeps the time under the fingers where it is. */
+	private zoomHours(pane: HTMLElement, grid: HTMLElement): void {
+		const usual = this.phone ? SLOT.phone : SLOT.wide;
 		const saved = Number(this.app.loadLocalStorage(SAVED_SLOT));
-		let slot = saved >= SLOT.least && saved <= SLOT.most ? saved : SLOT.usual;
+		let slot = saved >= SLOT.least && saved <= SLOT.most ? saved : usual;
 		const apply = () => {
 			grid.style.setProperty('--daycal-slot', `${slot}px`);
 			// FullCalendar measures its rows again only when an option changes. Without this, events stay at the
 			// old height and sit beside the wrong hours. The tiny fraction is there to make the value differ.
 			this.calendar?.setOption('eventMinHeight', 1 + slot / 10_000);
+			this.slider?.redrawn();
 			this.clearNow();
 		};
 		apply();
-		let before = slot;
-		const hours = () => grid.querySelector<HTMLElement>('.fc-timegrid-body')?.closest<HTMLElement>('.fc-scroller') ?? null;
-		onPinch(
-			pane,
-			() => {
-				before = slot;
-			},
-			(scale, centerY) => {
-				const scroller = hours();
-				if (!scroller) return;
-				const y = centerY - scroller.getBoundingClientRect().top;
-				const at = (scroller.scrollTop + y) / scroller.scrollHeight;
-				// A whole day never gets shorter than the screen.
-				const least = Math.max(SLOT.least, scroller.clientHeight / 48);
-				slot = Math.min(SLOT.most, Math.max(least, before * scale));
-				apply();
-				scroller.scrollTop = at * scroller.scrollHeight - y;
-			},
-			() => this.app.saveLocalStorage(SAVED_SLOT, Math.round(slot)),
-		);
+		const resize = (to: number, centerY: number) => {
+			const scroller = this.hoursBox();
+			if (!scroller) return;
+			const y = centerY - scroller.getBoundingClientRect().top;
+			const at = (scroller.scrollTop + y) / scroller.scrollHeight;
+			// A whole day never gets shorter than the screen.
+			slot = Math.min(SLOT.most, Math.max(SLOT.least, scroller.clientHeight / 48, to));
+			apply();
+			scroller.scrollTop = at * scroller.scrollHeight - y;
+		};
+		const keep = () => this.app.saveLocalStorage(SAVED_SLOT, Math.round(slot));
+		this.zoom = (scale) => {
+			const box = this.hoursBox()?.getBoundingClientRect();
+			if (!box) return;
+			resize(scale ? slot * scale : usual, box.top + box.height / 2);
+			keep();
+		};
+		if (this.phone) {
+			let before = slot;
+			onPinch(pane, () => (before = slot), (scale, centerY) => resize(before * scale, centerY), keep);
+			return;
+		}
+		// A trackpad sends a pinch as scrolling with Ctrl held.
+		let frame = 0, by = 0;
+		pane.addEventListener('wheel', (e) => {
+			if (!e.ctrlKey) return;
+			e.preventDefault();
+			by += e.deltaY;
+			window.cancelAnimationFrame(frame);
+			frame = window.requestAnimationFrame(() => {
+				resize(slot * Math.exp(-by / 100), e.clientY);
+				by = 0;
+				keep();
+			});
+		}, { passive: false });
 	}
 
 	private options(view: string | undefined, date: Date | undefined): CalendarOptions {
-		const names = (this.phone ? PHONE_VIEWS : WIDE_VIEWS).map(([type]) => type as string);
+		const names = this.phone ? PHONE_VIEWS.map(([type]) => type as string) : [...Object.keys(SLIDING), 'dayGridMonth', 'agenda'];
 		const saved = this.app.loadLocalStorage(SAVED_VIEW) as { view?: string; date?: string; savedOn?: string } | null;
 		const wanted = view ?? saved?.view ?? '';
 		const now = new Date();
 		// The date comes back only on the day it was saved. Later, opening the calendar shows today.
 		const back = saved?.date && saved.savedOn === dayKey(new Date()) ? toDate(saved.date) : now;
-		const { weekStart, secondZone } = this.plugin.settings;
+		const { weekStart, secondZone, weekends, weekNumbers } = this.plugin.settings;
 		const heading = (a: { date: Date }) => ({ domNodes: dayHeading(a.date) });
 		const type = names.includes(wanted) ? wanted : this.phone ? 'timeGridDay' : 'timeGridWeek';
 		return {
-			plugins: [sliding, dayGridPlugin, listPlugin, dragging],
+			plugins: [sliding(!weekends), dayGridPlugin, listPlugin, dragging],
 			headerToolbar: false,
 			height: '100%',
 			initialView: type,
 			// A week left partway comes back as it was. Otherwise it starts on its usual day.
 			initialDate: date ?? (type === 'timeGridWeek' && !(saved?.view === type && back !== now && saved.savedOn === dayKey(now)) ? this.weekOf(back) : back),
 			firstDay: weekStart,
+			weekends,
+			weekNumbers: !this.phone,
+			// Beside the days' names this holds the zone, and in a month the week's number.
+			weekNumberContent: ({ date }) => (this.calendar?.view.type === 'dayGridMonth' ? `W${weekNumber(date, weekStart)}` : { domNodes: this.corner() }),
 			nowIndicator: true,
 			// The time itself, in the hour column.
 			nowIndicatorContent: ({ isAxis, date }) => {
 				if (!isAxis) return '';
 				window.requestAnimationFrame(() => this.clearNow());
-				return format(date, { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M$/i, '');
+				const now = format(date, { hour: 'numeric', minute: '2-digit' });
+				return this.phone ? now.replace(/\s?[AP]M$/i, '') : now.replace(/\s/g, '');
 			},
 			defaultRangeSeparator: ' – ',
 			scrollTime: `${String(Math.max(0, now.getHours() - 2)).padStart(2, '0')}:00:00`,
@@ -368,19 +497,26 @@ export class CalendarView extends ItemView {
 			eventShortHeight: 36,
 			eventInteractive: true,
 			allDayText: 'all day',
-			dayMaxEvents: true,
+			...(this.phone ? {} : { allDayContent: () => ({ domNodes: [this.allDayButton()] }) }),
+			dayMaxEventRows: this.folds.allDay ? 1 : ALL_DAY_ROWS,
 			displayEventTime: false,
 			eventTimeFormat: { hour: 'numeric', minute: '2-digit', omitZeroMinute: true },
 			views: {
-				timeGridDay: { eventMaxStack: this.phone ? 4 : 8, dayHeaders: !this.phone, dayMaxEventRows: 5, dayHeaderContent: heading },
-				threeDay: { eventMaxStack: 2, dayMaxEventRows: 4, moreLinkClick: 'timeGridDay' },
-				timeGridWeek: { eventMaxStack: 3, dayMaxEventRows: 5, dayHeaderContent: heading },
-				agenda: { displayEventTime: true, type: 'list', duration: { days: 14 }, noEventsText: 'Nothing in these two weeks', listDayFormat: { weekday: 'long', month: 'short', day: 'numeric' }, listDaySideFormat: false },
+				timeGridDay: { eventMaxStack: this.phone ? 4 : 8, weekends: true, dayHeaders: !this.phone, dayHeaderContent: heading },
+				dayGridMonth: { dayMaxEventRows: false, dayMaxEvents: true, weekNumbers: weekNumbers && !this.phone },
+				threeDay: { eventMaxStack: this.phone ? 2 : 5, ...(this.phone ? { moreLinkClick: 'timeGridDay' } : { dayHeaderContent: heading }) },
+				...Object.fromEntries([2, 4, 5, 6, 8, 9].map((n) => [daysView(n), { eventMaxStack: n > 7 ? 2 : n > 4 ? 3 : 5, dayHeaderContent: heading }])),
+				timeGridWeek: { eventMaxStack: 3, dayHeaderContent: heading },
+				agenda: { weekends: true, displayEventTime: true, type: 'list', duration: { days: 14 }, noEventsText: 'Nothing in these two weeks', listDayFormat: { weekday: 'long', month: 'short', day: 'numeric' }, listDaySideFormat: false },
 			},
 			navLinks: !this.phone,
 			navLinkDayClick: (date) => this.show('timeGridDay', date),
 			moreLinkClick: () => void window.setTimeout(() => this.keepPopoverIn()),
-			...(secondZone && !this.phone ? { slotLabelContent: (a) => ({ domNodes: twoZones(a.text, a.date, this.calendar?.view.activeStart, secondZone) }) } : {}),
+			slotLabelContent: (a) => {
+				// The hour of a day without clock changes. The date here is only a length of time.
+				const text = wholeHour(new Date(2026, 0, 1, a.date.getHours()));
+				return secondZone && !this.phone ? { domNodes: twoZones(text, a.date, this.calendar?.view.activeStart, secondZone) } : text;
+			},
 			eventContent: (a) => {
 				const e = a.event.extendedProps.source as CalEvent | undefined;
 				return { domNodes: eventText(a, e && this.isTask(e) ? (x, done) => this.setDone(x, done) : undefined) };
@@ -398,7 +534,9 @@ export class CalendarView extends ItemView {
 			},
 			eventClick: (info) => {
 				info.jsEvent.preventDefault();
-				void this.openEvent(info.event.extendedProps.source as CalEvent);
+				const e = info.event.extendedProps.source as CalEvent;
+				if (!this.phone && (info.jsEvent.shiftKey || info.jsEvent.metaKey || info.jsEvent.ctrlKey)) this.pick(e);
+				else void this.openEvent(e);
 			},
 			datesSet: () => this.onDates(),
 			selectable: true,
@@ -448,7 +586,8 @@ export class CalendarView extends ItemView {
 				...(e.done ? ['is-done'] : []),
 				...(this.clip?.cut && this.clip.event.id === e.id && this.clip.event.calendarId === e.calendarId ? ['is-cut'] : []),
 				...(e.reply === 'declined' ? ['is-declined'] : e.reply === 'tentative' || e.reply === 'needsAction' ? ['is-unsure'] : []),
-				...(this.selected && this.selected.id === e.id && this.selected.calendarId === e.calendarId ? ['is-selected'] : []),
+				...((this.selected && this.isOpen(e)) || this.picked.has(keyOf(e)) ? ['is-selected'] : []),
+				...(e.free ? ['is-free'] : []),
 			],
 		};
 	}
@@ -471,14 +610,17 @@ export class CalendarView extends ItemView {
 		this.app.saveLocalStorage(SAVED_VIEW, { view: calendar.view.type, date: dayKey(date), savedOn: dayKey(new Date()) });
 		this.miniMonth = near;
 		const { type, currentStart, currentEnd, title } = calendar.view;
-		const long = { year: 'numeric', month: 'short', day: 'numeric' } as const;
+		const size = sizeOf(type, !this.plugin.settings.weekends);
+		const long = { year: 'numeric', month: 'long' } as const;
 		this.els.title.setText(
 			this.phone ? format(near, { month: 'short', year: 'numeric' })
-			// FullCalendar's own title counts the days out of sight.
-			: type in SLIDING ? calendar.formatRange(currentStart, currentEnd, { ...long, ...(type === 'timeGridDay' ? { month: 'long' } : {}), isEndExclusive: true })
-			: title,
+			: !size ? (type === 'agenda' ? calendar.formatRange(currentStart, currentEnd, { year: 'numeric', month: 'short', day: 'numeric', isEndExclusive: true }) : title)
+			: size.days === 1 ? format(currentStart, { ...long, day: 'numeric' })
+			// The month that most of the days are in.
+			: format(this.step(currentStart, Math.floor(size.days / 2)), long),
 		);
-		for (const b of Array.from(this.els.views.children)) b.setAttribute('aria-pressed', String(b.getAttribute('data-view') === calendar.view.type));
+		if (this.phone) for (const b of Array.from(this.els.views.children)) b.setAttribute('aria-pressed', String(b.getAttribute('data-view') === type));
+		else this.els.views.setText(viewName(type));
 		this.renderStrip();
 		this.renderMini();
 		// Sliding passes many days, and only the last ones need fetching.
@@ -493,7 +635,9 @@ export class CalendarView extends ItemView {
 		if (!calendar || this.closeMenu || this.moving) return;
 		// Days just out of sight are drawn too, so turning a page finds them there.
 		const { activeStart, activeEnd } = calendar.view;
-		const events = this.store.events(addDays(activeStart, -SPARE_DAYS), addDays(activeEnd, SPARE_DAYS));
+		const { declined, mergeCopies } = this.plugin.settings;
+		const all = this.store.events(addDays(activeStart, -SPARE_DAYS), addDays(activeEnd, SPARE_DAYS)).filter((e) => declined || e.reply !== 'declined');
+		const events = mergeCopies ? onceEach(all, (e) => (this.store.locked(e) ? 1000 : 0) + this.store.calendars.findIndex((c) => c.id === e.calendarId)) : all;
 		const room = roomBelow(events);
 		const next = new Map(events.map((e) => {
 			const input: EventInput = { ...this.toInput(e), room: room(e) };
@@ -530,6 +674,7 @@ export class CalendarView extends ItemView {
 		this.draw();
 		this.renderStatus();
 		renderCalendarList(this.els.calendars, this);
+		if (this.els.side.hasClass('is-home')) this.renderHome();
 		if (this.selected && !this.form) {
 			const { calendarId, id } = this.selected;
 			const now = store.events(addDays(toDate(this.selected.start), -1), addDays(toDate(this.selected.end), 2)).find((e) => e.id === id && e.calendarId === calendarId);
@@ -543,7 +688,7 @@ export class CalendarView extends ItemView {
 		if (!auth.login) return;
 		const at = store.updatedAt ? new Date(store.updatedAt) : null;
 		const when = at
-			? `Updated ${dayKey(at) === dayKey(new Date()) ? '' : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, `}${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+			? `Updated ${dayKey(at) === dayKey(new Date()) ? '' : `${at.toLocaleDateString([], { month: 'short', day: 'numeric' })}, `}${time(at)}`
 			: '';
 		const { waiting } = this.changes;
 		const stuck = waiting.filter((w) => w.problem).length;
@@ -594,16 +739,38 @@ export class CalendarView extends ItemView {
 			calendar.gotoDate(to);
 		});
 	}
+	/** True on days this view leaves out. */
+	private leavesOut(d: Date, type = this.calendar?.view.type ?? ''): boolean {
+		return !this.plugin.settings.weekends && type !== 'timeGridDay' && type !== 'agenda' && (d.getDay() === 0 || d.getDay() === 6);
+	}
+	/** The day some days on, counting only the ones this view has. */
+	private step(from: Date, by: number): Date {
+		let at = from;
+		for (let left = Math.abs(by); left > 0; ) {
+			at = addDays(at, Math.sign(by));
+			if (!this.leavesOut(at)) left--;
+		}
+		return at;
+	}
 	/** The next or previous screenful. */
 	private turn(direction: 1 | -1): void {
-		const days = SLIDING[this.calendar?.view.type ?? '']?.days;
+		const days = sizeOf(this.calendar?.view.type ?? '', !this.plugin.settings.weekends)?.days;
 		if (!days) return direction > 0 ? this.calendar?.next() : this.calendar?.prev();
-		if (!this.slider?.go(direction * days)) this.calendar?.gotoDate(addDays(this.first(), direction * days));
+		if (!this.slider?.go(direction * days)) this.calendar?.gotoDate(this.step(this.first(), direction * days));
 	}
 	private bring(date: Date): void {
-		const to = this.calendar?.view.type === 'timeGridWeek' ? this.weekOf(date) : toDate(dayKey(date));
-		const by = Math.round((+toDate(dayKey(to)) - +toDate(dayKey(this.first()))) / 86_400_000);
-		if (!this.slider?.go(by)) this.calendar?.gotoDate(to);
+		const week = this.calendar?.view.type === 'timeGridWeek';
+		if (this.leavesOut(date)) {
+			// A day that isn't here gets a view that has it. In a month, the month itself will do.
+			if (this.calendar?.view.type !== 'dayGridMonth' && dayKey(date) !== dayKey(new Date())) return this.show('timeGridDay', date);
+		}
+		let to = week ? this.weekOf(date) : toDate(dayKey(date));
+		while (this.leavesOut(to)) to = addDays(to, 1);
+		const first = toDate(dayKey(this.first()));
+		const sign = to < first ? -1 : 1;
+		let by = 0;
+		for (let at = first; by < 10 && dayKey(at) !== dayKey(to); by++) at = this.step(at, sign);
+		if (!this.slider?.go(sign * by)) this.calendar?.gotoDate(to);
 	}
 	private fit(): void {
 		if (this.slider?.on) this.slider.layout();
@@ -634,7 +801,7 @@ export class CalendarView extends ItemView {
 	private dayButton(parent: HTMLElement, day: Date, text: string): HTMLElement {
 		const view = this.calendar?.view;
 		const range = view && view.type !== 'dayGridMonth' && view.type !== 'agenda';
-		const on = view && (range ? day >= view.currentStart && day < view.currentEnd : dayKey(day) === dayKey(this.calendar?.getDate() as Date));
+		const on = view && (range ? day >= view.currentStart && day < view.currentEnd && !this.leavesOut(day) : dayKey(day) === dayKey(this.calendar?.getDate() as Date));
 		const today = dayKey(day) === dayKey(new Date());
 		const b = parent.createEl('button', {
 			cls: `daycal-day${on ? ' is-on' : ''}${today ? ' is-today' : ''}`,
@@ -668,7 +835,7 @@ export class CalendarView extends ItemView {
 		const month = this.miniMonth;
 		const head = el.createDiv({ cls: 'daycal-mini-head' });
 		head.createSpan({ text: format(month, { month: 'long', year: 'numeric' }) });
-		for (const [label, icon, step] of [['Previous month', 'chevron-left', -1], ['Next month', 'chevron-right', 1]] as const) {
+		for (const [label, icon, step] of [['Previous month', 'chevron-up', -1], ['Next month', 'chevron-down', 1]] as const) {
 			const b = head.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
 			setIcon(b, icon);
 			b.addEventListener('click', () => {
@@ -678,7 +845,7 @@ export class CalendarView extends ItemView {
 		}
 		const days = el.createDiv({ cls: 'daycal-mini-days' });
 		const first = this.weekOf(new Date(month.getFullYear(), month.getMonth(), 1));
-		for (let i = 0; i < 7; i++) days.createEl('small', { text: format(addDays(first, i), { weekday: 'narrow' }) });
+		for (let i = 0; i < 7; i++) days.createEl('small', { text: format(addDays(first, i), { weekday: 'short' }).slice(0, 2) });
 		for (let i = 0; i < 42; i++) {
 			const day = addDays(first, i);
 			const b = this.dayButton(days, day, String(day.getDate()));
@@ -705,10 +872,10 @@ export class CalendarView extends ItemView {
 	// ---- Changing events ----
 
 	/** Makes a change and says how it went. Returns null if nothing was changed. `early` shows it while it waits for its turn. */
-	private async act(action: () => Promise<Done>, early?: Alter): Promise<Done | null> {
+	private async act(action: () => Promise<Done>, early?: Alter, redoing = false): Promise<Done | null> {
 		const shown = early && this.store.preview(early, [], true);
 		try {
-			const done = await this.plugin.make(action);
+			const done = await this.plugin.make(action, redoing);
 			if (done.text) this.say(done);
 			return done;
 		} catch (e) {
@@ -757,11 +924,30 @@ export class CalendarView extends ItemView {
 				if (describe(e).kind === 'offline') undos.push(done);
 				throw e;
 			}
+			const action = this.plugin.again.get(done);
+			if (action) this.plugin.redos.push(action);
 			return { text: 'Undone.' };
 		}).then((done) => {
 			const e = this.selected;
 			if (done && e && !this.store.all().some((x) => isSame(x, e))) this.forget();
 		});
+	}
+
+	/** Makes the last undone change again. It asks the same questions, so no guest is emailed without a new answer. */
+	private redo(): void {
+		const { redos, again } = this.plugin;
+		void this.act(async () => {
+			const action = redos.pop();
+			if (!action) return { text: 'Nothing to redo.' };
+			try {
+				const done = { ...(await action()), text: 'Redone.' };
+				again.set(done, action);
+				return done;
+			} catch (e) {
+				redos.push(action);
+				throw e;
+			}
+		}, undefined, true);
 	}
 
 	/** An event's newest version, after any change made just before this one. */
@@ -811,7 +997,15 @@ export class CalendarView extends ItemView {
 	}
 
 	private dragged(e: CalEvent, start: Date, allDay: boolean): void {
-		void this.change(e, { when: this.placed(e, start, allDay) });
+		const others = this.picked.has(keyOf(e)) && this.picked.size > 1 && allDay === e.allDay ? [...this.picked.values()] : null;
+		if (!others) return void this.change(e, { when: this.placed(e, start, allDay) });
+		const from = toDate(e.start);
+		const days = Math.round((+toDate(dayKey(start)) - +toDate(dayKey(from))) / 86_400_000);
+		const mins = (start.getHours() - from.getHours()) * 60 + start.getMinutes() - from.getMinutes();
+		// By the clock, so a day with a clock change doesn't shift them.
+		const moved = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, d.getHours(), d.getMinutes() + mins);
+		this.drawn.set(keyOf(e), '');
+		this.changeAll('moved', (x) => (x.allDay === allDay ? { when: this.placed(x, moved(toDate(x.start)), allDay) } : null));
 	}
 
 	private resized(e: CalEvent, start: Date, end: Date): void {
@@ -834,7 +1028,7 @@ export class CalendarView extends ItemView {
 
 	// ---- Cut, copy and paste ----
 
-	private menu(at: DOMRect, label: string, actions: Action[], closed = () => {}): void {
+	private menu(at: DOMRect, label: string, actions: Array<Action | Extra>, closed = () => {}): void {
 		this.closeMenu?.();
 		this.closeMenu = bubble(this.contentEl, at, label, actions, () => {
 			this.closeMenu = null;
@@ -848,16 +1042,28 @@ export class CalendarView extends ItemView {
 		const shown = events.get(el);
 		if (!shown) return;
 		const e = this.latest(shown);
+		const many = this.picked.size > 1 && this.picked.has(keyOf(e));
 		const locked = !!this.store.locked(e);
+		const change = (c: Change) => () => (many ? this.changeAll('changed', () => c) : void this.change(e, c));
+		const color: Extra = (menu, close) =>
+			swatches(menu, e.color, this.entry(e)?.color ?? '', (c) => {
+				close();
+				change({ fields: { colorId: colorIdOf(c ?? undefined) } })();
+			});
+		const reply = !many && !this.phone && e.reply && !this.store.lockedReply(e) ? ([['accepted', 'Going', 'check'], ['tentative', 'Maybe', 'circle-help'], ['declined', 'Not going', 'x']] as const) : [];
+		const wide = !this.phone && !locked;
 		el.dataset.held = '';
 		this.menu(
 			el.getBoundingClientRect(),
-			e.title,
+			many ? `${this.picked.size} events` : e.title,
 			[
-				...(locked ? [] : [{ name: 'Cut', icon: 'scissors', run: () => this.copy(e, true) }]),
-				{ name: 'Copy', icon: 'copy', run: () => this.copy(e, false) },
-				...(this.store.open.length ? [{ name: 'Duplicate', icon: 'copy-plus', run: () => void this.duplicate(e) }] : []),
-				...(locked ? [] : [{ name: 'Delete', icon: 'trash-2', danger: true, run: () => void this.remove(e) }]),
+				...reply.map(([value, name, icon]): Action => ({ name, icon, on: e.reply === value, run: () => e.reply !== value && void this.change(e, { reply: value }) })),
+				...(locked || many ? [] : [{ name: 'Cut', icon: 'scissors', run: () => this.copy(e, true) }]),
+				...(many ? [] : [{ name: 'Copy', icon: 'copy', run: () => this.copy(e, false) }]),
+				...(this.store.open.length && !many ? [{ name: 'Duplicate', icon: 'copy-plus', run: () => void this.duplicate(e) }] : []),
+				...(wide ? [{ name: e.free ? 'Mark as busy' : 'Mark as free', icon: e.free ? 'circle' : 'circle-dashed', run: change({ fields: { transparency: e.free ? 'opaque' : 'transparent' } }) }] : []),
+				...(wide && (many || !isICloud(e.calendarId)) ? [color] : []),
+				...(locked ? [] : [{ name: many ? `Delete ${this.picked.size} events` : 'Delete', icon: 'trash-2', danger: true, run: () => (many ? void this.removeAll() : void this.remove(e)) }]),
 			],
 			() => delete el.dataset.held,
 		);
@@ -934,7 +1140,7 @@ export class CalendarView extends ItemView {
 
 	// ---- The form ----
 
-	async create(when?: When): Promise<void> {
+	async create(when?: When, into?: string): Promise<void> {
 		const { store } = this;
 		const stop = !this.plugin.auth.login
 			? 'Connect Google Calendar first.'
@@ -947,7 +1153,7 @@ export class CalendarView extends ItemView {
 			return;
 		}
 		const last = this.app.loadLocalStorage(SAVED_CALENDAR) as string | null;
-		const calendarId = (store.open.find((c) => c.id === last) ?? store.open[0])?.id as string;
+		const calendarId = ([into, this.defaultCalendar, last].map((id) => store.open.find((c) => c.id === id)).find(Boolean) ?? store.open[0])?.id as string;
 		// Kept while the form is open, so pressing Create again after a lost connection can't make a second event.
 		const id = newEventId();
 		this.openForm({ calendarId, when: when ?? nextHour(this.near()) }, async (change) => {
@@ -1011,12 +1217,19 @@ export class CalendarView extends ItemView {
 		const form = this.openForm(input, async (change) => {
 			const locked = this.store.locked(shown);
 			if (locked) throw new Error(locked);
-			return this.plugin.make(() => this.changes.change(shown, change, askIn(this.app)));
+			let first = true;
+			return this.plugin.make(() => {
+				// Later runs are redos, which start from the event as it is by then.
+				const from = first ? shown : this.latest(shown);
+				first = false;
+				return this.changes.change(from, change, askIn(this.app));
+			});
 		});
 		if (field) form.focus(field, spot);
 	}
 
 	private openForm(input: FormInput, save: (change: Change) => Promise<Done>): EventForm {
+		this.picked.clear();
 		if (!input.event) this.selected = null;
 		const form = (this.form = new EventForm(this.app, input, this.store.open, this.plugin.settings.bookingPages, {
 			save: async (change) => {
@@ -1103,6 +1316,7 @@ export class CalendarView extends ItemView {
 		const { side } = this.els;
 		this.list?.el.detach();
 		side.empty();
+		side.removeClass('is-home');
 		side.addClass('is-open');
 		const bar = side.createDiv({ cls: 'daycal-side-bar' });
 		if (back) bar.createEl('button', { text: `Back to ${this.list?.name ?? 'results'}`, cls: 'daycal-plain' }).addEventListener('click', back);
@@ -1115,6 +1329,7 @@ export class CalendarView extends ItemView {
 	private async openEvent(e: CalEvent): Promise<void> {
 		if (!(await this.leave())) return;
 		this.fromList = false;
+		this.picked.clear();
 		this.showEvent(this.latest(e));
 	}
 
@@ -1222,6 +1437,7 @@ export class CalendarView extends ItemView {
 			tick: (mark, done) => void this.act(() => this.changes.tick(this.latest(e), mark, done)).then((saved) => !saved && this.isOpen(e) && !this.form && this.showEvent(this.latest(e))),
 			...(this.isTask(e) ? { task: (done) => this.setDone(e, done) } : {}),
 			move: (calendarId) => void this.change(e, { calendarId }),
+			set: (fields) => void this.change(e, { fields }),
 			...(store.lockedReply(e) ? {} : { reply: (reply) => void this.change(e, { reply }) }),
 			edit: (field, spot) => void this.edit(e, field, spot),
 			remove: () => void this.remove(e),
@@ -1256,6 +1472,7 @@ export class CalendarView extends ItemView {
 		this.sheet?.close();
 		this.fromList = false;
 		this.selected = null;
+		this.picked.clear();
 		if (this.list?.name !== name) {
 			this.list?.stop();
 			this.list = make();
@@ -1276,6 +1493,7 @@ export class CalendarView extends ItemView {
 	private attachList(): void {
 		const { side } = this.els;
 		side.empty();
+		side.removeClass('is-home');
 		side.addClass('is-open');
 		if (this.list) side.append(this.list.el);
 	}
@@ -1316,8 +1534,255 @@ export class CalendarView extends ItemView {
 		this.list = null;
 		this.fromList = false;
 		this.selected = null;
+		this.picked.clear();
 		this.els.side.removeClass('is-open');
-		this.els.side.empty();
+		this.renderHome();
 		this.update();
+	}
+
+	// ---- The panel when nothing is open ----
+
+	/** Search, what is next and the most useful keys, where there is room for them. */
+	private renderHome(): void {
+		const { side } = this.els;
+		const fits = !this.phone && !!this.plugin.auth.login && this.contentEl.clientWidth >= HOME_WIDTH;
+		this.contentEl.toggleClass('has-room', fits);
+		if (!fits || this.folds.home) {
+			side.removeClass('is-home');
+			if (!side.hasClass('is-open')) side.empty();
+			return;
+		}
+		const now = new Date();
+		const next = this.store.events(now, addDays(now, 2)).filter((e) => !e.allDay && e.reply !== 'declined' && toDate(e.end) > now).sort((a, b) => +toDate(a.start) - +toDate(b.start))[0];
+		const signature = JSON.stringify([next, next && this.entry(next)?.color, next && formatWhen(next)]);
+		if (side.hasClass('is-home') && side.dataset.shown === signature) return;
+		side.dataset.shown = signature;
+		side.empty();
+		side.addClass('is-home');
+		const find = plainButton(side, { cls: 'daycal-find' });
+		setIcon(find.createSpan({ attr: { 'aria-hidden': 'true' } }), 'search');
+		find.createSpan({ text: 'Search your calendar' });
+		find.addEventListener('click', () => void this.openSearch());
+		if (next) {
+			side.createEl('h3', { text: toDate(next.start) <= now ? 'Now' : 'Next' });
+			const card = side.createDiv({ cls: 'daycal-next' });
+			card.style.setProperty('--daycal-color', next.color ?? this.entry(next)?.color ?? '');
+			const open = plainButton(card, {});
+			open.createSpan({ cls: 'daycal-title', text: next.title });
+			open.createSpan({ cls: 'daycal-muted', text: formatWhen(next) });
+			open.addEventListener('click', () => void this.openEvent(next));
+			if (next.meeting) card.createEl('a', { text: `Join ${next.meeting.name}`, href: next.meeting.url, attr: { target: '_blank', rel: 'noopener noreferrer' } });
+		}
+		side.createEl('h3', { text: 'Useful shortcuts' });
+		const list = side.createDiv({ cls: 'daycal-hints' });
+		for (const name of ['Command menu', 'Create event', 'Go to date', 'Show or hide the sidebar', 'Share availability', 'All keyboard shortcuts']) {
+			const c = this.commands.find((x) => x.name === name) as Command;
+			const b = plainButton(list, { cls: 'daycal-hint' });
+			b.createSpan({ text: name });
+			b.createEl('kbd', { text: keyText(c.shown ?? '') });
+			b.addEventListener('click', () => c.run());
+		}
+	}
+
+	private viewMenu(at: HTMLElement): void {
+		const { weekends, declined, weekNumbers } = this.plugin.settings;
+		const now = this.calendar?.view.type;
+		const menu = new Menu();
+		const add = (title: string, on: boolean, run: () => void) => menu.addItem((i) => i.setTitle(title).setChecked(on).onClick(run));
+		for (const [type, name] of WIDE_VIEWS) add(name, type === now, () => this.show(type));
+		menu.addSeparator();
+		for (const n of [2, 3, 4, 5, 6]) add(`${n} days`, daysView(n) === now, () => this.show(daysView(n)));
+		menu.addSeparator();
+		add('Show weekends', weekends, () => this.set({ weekends: !weekends }));
+		add('Show declined events', declined, () => this.set({ declined: !declined }));
+		add('Show week numbers', weekNumbers, () => this.set({ weekNumbers: !weekNumbers }));
+		menu.addSeparator();
+		menu.addItem((i) => i.setTitle('All settings').onClick(() => this.plugin.openSettings()));
+		const { right, bottom } = at.getBoundingClientRect();
+		menu.showAtPosition({ x: right, y: bottom + 4, left: true });
+	}
+
+	/** Above the hours: the zone, a way to add a second one, and the week's number. */
+	private corner(): Node[] {
+		const { secondZone, weekNumbers, weekStart } = this.plugin.settings;
+		const first = this.first();
+		const box = createDiv({ cls: 'daycal-corner' });
+		if (weekNumbers) box.createSpan({ cls: 'daycal-week', text: `W${weekNumber(first, weekStart)}` });
+		const other = plainButton(box, { cls: secondZone ? 'daycal-zone' : 'daycal-add-zone', ...(secondZone ? { text: zoneName(first, secondZone) } : {}), attr: { 'aria-label': secondZone ? 'Change the second time zone' : 'Add a time zone' } });
+		if (!secondZone) setIcon(other, 'plus');
+		other.addEventListener('click', () => this.pickZone());
+		box.createSpan({ text: zoneName(first) });
+		return [box];
+	}
+
+	private allDayButton(): HTMLElement {
+		const b = createEl('button', { cls: 'clickable-icon daycal-fold', type: 'button', attr: { 'aria-label': 'Fold or unfold all-day events' } });
+		setIcon(b, 'chevrons-down-up');
+		b.addEventListener('click', () => this.fold('allDay'));
+		return b;
+	}
+
+	// ---- Calendars ----
+
+	get defaultCalendar(): string {
+		return this.plugin.settings.defaultCalendar;
+	}
+
+	/** One calendar's coming events, its color and its other choices. */
+	async openUpcoming(id: string): Promise<void> {
+		const { settings } = this.plugin;
+		const entry = this.store.calendars.find((c) => c.id === id);
+		if (!entry) return;
+		const keep = () => {
+			void this.plugin.saveData(settings);
+			this.store.recolor();
+		};
+		if (this.phone) this.closeCalendars();
+		await this.openList(entry.name, () => new UpcomingPane(this.store, id, {
+			open: (e) => this.openResult(e),
+			create: () => void this.create(undefined, id),
+			isDefault: () => settings.defaultCalendar === id,
+			makeDefault: () => {
+				settings.defaultCalendar = settings.defaultCalendar === id ? '' : id;
+				keep();
+			},
+			recolor: (color) => {
+				const { [id]: _, ...rest } = settings.calendarColors;
+				settings.calendarColors = color ? { ...rest, [id]: color } : rest;
+				keep();
+			},
+			show: (shown) => this.setShown(id, shown),
+			close: () => this.closeSide(),
+		}));
+	}
+	/** The phone's sheet of calendars, while it is open. */
+	calendarsSheet: CalendarsSheet | null = null;
+	private closeCalendars(): void {
+		this.calendarsSheet?.close();
+	}
+
+	// ---- Several events at once ----
+
+	private pick(e: CalEvent): void {
+		if (this.form) return;
+		if (this.selected) {
+			this.picked.set(keyOf(this.selected), this.selected);
+			this.selected = null;
+		}
+		if (this.picked.has(keyOf(e))) this.picked.delete(keyOf(e));
+		else this.picked.set(keyOf(e), e);
+		this.showPicked();
+	}
+	private pickAll(): void {
+		const view = this.calendar?.view;
+		if (!view || this.form || this.phone) return;
+		this.selected = null;
+		this.picked = new Map(this.store.events(view.currentStart, view.currentEnd).filter((e) => !this.store.locked(e) && !this.leavesOut(toDate(e.start))).map((e) => [keyOf(e), e]));
+		this.showPicked();
+	}
+
+	private showPicked(): void {
+		if (!this.picked.size) return this.shutSide();
+		const events = [...this.picked.values()].map((e) => this.latest(e));
+		this.list?.stop();
+		this.list = null;
+		const side = this.clearSide();
+		side.createEl('h2', { text: `${events.length === 1 ? '1 event' : `${events.length} events`} selected` });
+		const move = side.createEl('select', { cls: 'dropdown', attr: { 'aria-label': 'Move to calendar' } });
+		move.createEl('option', { value: '', text: 'Move to calendar…' });
+		for (const c of this.store.open) move.createEl('option', { value: c.id, text: c.name });
+		move.addEventListener('change', () => move.value && this.changeAll('moved', (e) => (e.calendarId === move.value ? null : { calendarId: move.value })));
+		swatches(side, undefined, this.entry(events[0] as CalEvent)?.color ?? '', (c) => this.changeAll('changed', (e) => (isICloud(e.calendarId) ? null : { fields: { colorId: colorIdOf(c ?? undefined) } })));
+		const row = side.createDiv({ cls: 'daycal-actions' });
+		const button = (text: string, run: () => void) => plainButton(row, { text }).addEventListener('click', run);
+		button('Mark busy', () => this.changeAll('changed', () => ({ fields: { transparency: 'opaque' } })));
+		button('Mark free', () => this.changeAll('changed', () => ({ fields: { transparency: 'transparent' } })));
+		button('Delete', () => void this.removeAll());
+		const list = side.createDiv({ cls: 'daycal-picked' });
+		for (const e of events) {
+			const b = plainButton(list, { cls: 'daycal-result' });
+			b.createDiv({ cls: 'daycal-result-title', text: e.title });
+			b.createDiv({ cls: 'daycal-muted', text: formatWhen(e) });
+			b.addEventListener('click', () => void this.openEvent(e));
+		}
+		side.createEl('p', { cls: 'daycal-muted', text: 'Drag one of them to move them all. Repeating events change on these dates only, except that moving one to another calendar takes every date along.' });
+		this.update();
+	}
+
+	/** The same change to every chosen event that can take it, as one step to undo. */
+	private changeAll(verb: string, change: (e: CalEvent) => Change | null): void {
+		const events = [...this.picked.values()].map((e) => this.latest(e)).flatMap((e) => {
+			const c = this.store.locked(e) ? null : change(e);
+			return c ? [{ e, c }] : [];
+		});
+		if (!events.length) return void new Notice('None of these events can be changed that way.');
+		const to = new Map(events.map(({ e, c }) => [keyOf(e), c]));
+		void this.actOnAll(verb, events.map(({ e }) => e), (e, ask) => this.changes.change(this.latest(e), to.get(keyOf(e)) as Change, ask), (x) => {
+			const c = to.get(keyOf(x));
+			return c ? { ...x, ...preview(c, x), ...(c.calendarId && !x.seriesId ? { calendarId: c.calendarId } : {}) } : x;
+		});
+	}
+
+	private async removeAll(): Promise<void> {
+		const events = [...this.picked.values()].map((e) => this.latest(e)).filter((e) => !this.store.locked(e));
+		if (!events.length) return void new Notice('None of these events can be deleted here.');
+		const text = events.length === 1 ? 'Delete this event?' : `Delete ${events.length} events?`;
+		if (!(await choose(this.app, text, events.some((e) => e.seriesId) ? 'Repeating events are deleted on these dates only.' : '', [{ label: 'Delete', value: true, style: 'mod-warning' }]))) return;
+		const gone = new Set(events.map(keyOf));
+		this.shutSide();
+		await this.actOnAll('deleted', events, (e, ask) => this.changes.remove(this.latest(e), ask), (x) => (gone.has(keyOf(x)) ? null : x));
+	}
+
+	private async actOnAll(verb: string, events: CalEvent[], one: (e: CalEvent, ask: Ask) => Promise<Done>, early: Alter): Promise<void> {
+		const count = (n: number) => (n === 1 ? '1 event' : `${n} events`);
+		const now = new Map<string, CalEvent>();
+		const done = await this.act(async () => {
+			const asked = askIn(this.app);
+			let send: Send | null | undefined;
+			// Asked once for all of them.
+			const ask: Ask = { ...asked, scope: async () => 'this', notify: async (action) => (send ??= await asked.notify(action)) };
+			const made: Done[] = [];
+			const problems: string[] = [];
+			for (const e of events)
+				try {
+					const d = await one(e, ask);
+					made.push(d);
+					if (d.event) now.set(keyOf(e), d.event);
+				} catch (error) {
+					if (!(error instanceof Cancelled)) problems.push(`${e.title}: ${reason(error)}`);
+					else if (!made.length) throw error;
+					else break;
+				}
+			if (!made.length) throw new Error(problems[0] ?? 'Nothing was changed.');
+			const left = events.length - made.length;
+			return {
+				text: `${count(made.length)} ${verb}.${left ? ` ${count(left)} ${left === 1 ? 'was' : 'were'} left as before. ${problems[0] ?? ''}` : ''}`.trim(),
+				undo: async () => {
+					const stuck: unknown[] = [];
+					for (const d of [...made].reverse()) await d.undo?.().catch((x: unknown) => stuck.push(x));
+					if (stuck.length) throw new Error(`${count(stuck.length)} couldn't be put back. ${reason(stuck[0])}`);
+				},
+			};
+		}, early);
+		if (!done || !this.picked.size) return;
+		this.picked = new Map([...this.picked.values()].map((e) => now.get(keyOf(e)) ?? e).map((e) => [keyOf(e), e]));
+		this.showPicked();
+	}
+
+	/** Opens the event after or before the open one, or the nearest to now. */
+	private nextEvent(by: 1 | -1): void {
+		if (this.form) return;
+		const at = this.selected ? toDate(this.selected.start) : new Date();
+		const all = this.store.events(addDays(at, -60), addDays(at, 60)).sort((a, b) => +toDate(a.start) - +toDate(b.start) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+		const here = this.selected ? all.findIndex((e) => this.isOpen(e)) : -1;
+		const after = all.findIndex((e) => toDate(e.start) > at);
+		const e = all[here >= 0 ? here + by : by > 0 ? (after < 0 ? all.length : after) : (after < 0 ? all.length : after) - 1];
+		if (!e) return void new Notice(by > 0 ? 'No later events here.' : 'No earlier events here.');
+		const view = this.calendar?.view, start = toDate(e.start);
+		if (view && (start < view.currentStart || start >= view.currentEnd || this.leavesOut(start))) this.goTo(start, e.allDay ? new Date() : start);
+		this.fromList = false;
+		this.picked.clear();
+		this.showEvent(e);
+		this.els.grid.querySelector('.fc-event.is-selected')?.scrollIntoView({ block: 'nearest' });
 	}
 }

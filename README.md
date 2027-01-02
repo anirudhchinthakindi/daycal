@@ -2,14 +2,14 @@
 
 DayCal lets you view, search and edit your Google Calendar inside Obsidian on a Mac and an iPhone. It can show your iCloud calendars next to it. Google and iCloud keep the events, and the plugin talks to each of them directly, with no server in between.
 
-I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. It isn't in Obsidian's community plugin list yet, so for now you copy in the files from the [latest release](https://github.com/anirudhchinthakindi/daycal/releases/latest).
+I built it to stop using Notion Calendar and keep my schedule in the same app as my notes. The layout, the look and most of the shortcuts follow Notion Calendar. It isn't in Obsidian's community plugin list yet, so for now you copy in the files from the [latest release](https://github.com/anirudhchinthakindi/daycal/releases/latest).
 
 What it needs, and what it connects to:
 
 - A Google account, and a free Google sign-in that you create for yourself (steps below). iCloud calendars are optional and need an Apple account.
 - Network access to Google (`accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`), and to iCloud's calendar server if you connect it. Nothing is sent anywhere else, and there is no analytics.
 
-Version 0.5.1 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
+Version 0.6.0 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -19,10 +19,14 @@ The screenshots use invented events, and the days are overfull on purpose to tes
 
 On a Mac:
 
-- Day, week, month and agenda views in a full tab, with a small month calendar on the left.
-- Every calendar on your Google account in its Google color, each with a checkbox to hide it. Drag the dots beside a name to reorder the list. Each device keeps its own order.
+- Day, week, month and agenda views in a full tab, or any number of days from 1 to 9. The view menu also shows or hides weekends, declined events and week numbers.
+- A sidebar with a small month and your calendars, grouped by account. Click the eye to hide a calendar and drag the dots to reorder the list. Click a name to see its coming events, change its color on your devices, or make it the one new events go to.
+- A right panel. It shows the open event, or else a search box, what's next and the shortcuts I use most. Both side panels fold away.
+- A command menu on `⌘K`. It runs any command and goes to a day you type, such as `fri`, `jan 5` or `in 2 weeks`.
 - Sideways trackpad scrolling that slides the days along with your fingers. A week can stop on any day, so you can look at Thursday to Wednesday. The month and agenda turn a page at a time.
-- An optional second time zone column.
+- Hours that get taller or shorter when you pinch the trackpad or press `+` and `-`.
+- A second time zone column. Click the + above the hours to add one.
+- Several events at once: Shift-click them, then drag, recolor, move to another calendar, mark free or busy, or delete them together.
 - An optional item in the menu bar with your next event, and a menu with today's events and a Join link.
 
 On an iPhone:
@@ -39,6 +43,8 @@ On both:
 - An event panel with the title, time, calendar, description, links, attached files, guests and reminders.
 - A red line at the current time, with the time beside it. Events that have ended are grayed out.
 - Checklists in descriptions, written as `- [ ] item` or `- [x] item`. On a calendar you can edit, click a box to tick it.
+- A color, busy or free, and public or private for each event.
+- Share availability: your open times over the coming days as text, ready to paste into a message.
 - One Join button for Zoom, Microsoft Teams or Google Meet. It checks the link's real host name, so a lookalike address doesn't get a button.
 - Editing without internet. Changes wait on the device and are sent when you're back online.
 - Tasks: pick the calendars that hold them, and their events get a checkbox and a list.
@@ -55,7 +61,7 @@ On both:
 
 ## Editing events
 
-Create an event with the + button, by dragging across an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a change, a message with an Undo button stays up for 8 seconds. `⌘Z` takes back the last change too, and pressing it again goes further back, up to 50 changes since Obsidian was opened. It also brings back a deleted event. If someone else has changed the same event since, DayCal leaves it alone and says so.
+Create an event with the + button, by dragging across or double-clicking an empty time on the Mac, or by holding an empty time on the iPhone. Drag an event to move it, or drag its top or bottom edge to change when it starts or ends. Times snap to 15 minutes. After a change, a message with an Undo button stays up for 8 seconds. `⌘Z` takes back the last change too, and pressing it again goes further back, up to 50 changes since Obsidian was opened. It also brings back a deleted event. `⇧⌘Z` makes the change again. If someone else has changed the same event since, DayCal leaves it alone and says so.
 
 To change an event, open it and click the part you want to change, such as the title, the time or a line of the description. The form opens there, ready to type. The + buttons under the details add what the event doesn't have yet.
 
@@ -66,8 +72,11 @@ The form has these fields:
 - Description, as plain text, a checklist, or both. Drag a checklist item to reorder it.
 - Links
 - A Google Meet link, or a pasted link from Zoom, Teams or anything else. The form shows the link, and the X beside it takes it off the event
-- Location, guests and reminders
+- Location, guests and reminders. A guest can be marked optional.
+- Color, busy or free, and who can see it. iCloud events have no color of their own.
 - A booking page link, if you saved one in the settings
+
+On the Mac, right-click an event for its colors, your reply, and Cut, Copy and Duplicate.
 
 Repeating events ask whether to change this event, this and following events, or all of them.
 
@@ -135,16 +144,26 @@ These work on the Mac while the calendar is focused and you aren't typing.
 
 | Key | Action |
 |---|---|
+| `⌘K` | Command menu |
 | `C` | Create an event |
-| `E` | Edit the open event |
-| `Delete` | Delete the open event, after asking |
-| `⌘Z` | Undo the last change |
-| `T` | Go to today |
-| `D`, `W`, `M`, `A` | Day, week, month or agenda |
-| `←`, `→` or `K`, `J` | Back or forward |
 | `⌘F` or `/` | Search |
+| `.` | Go to a date |
+| `T` | Go to today |
+| `←`, `→` or `K`, `J` | Back or forward |
+| `N`, `B` | Next or previous event |
+| `D`, `W`, `M`, `A` | Day, week, month or agenda |
+| `1` to `9` | Show that many days |
+| `+`, `-`, `0` | Taller, shorter or usual hours |
+| `` ` ``, `\` | Fold the left or right panel |
+| `S` | Share availability |
+| `L` | List tasks |
+| `E` | Edit the open event |
+| `⌘X`, `⌘C`, `⌘V`, `⌘D` | Cut, copy, paste at the mouse pointer, duplicate |
+| `⌘A`, Shift-click | Select every event on screen, or one more |
+| `Delete` | Delete the open or selected events, after asking |
+| `⌘Z`, `⇧⌘Z` | Undo or redo |
 | `⌘Enter` | Save the event form |
-| `Esc` | Close the event panel or search |
+| `Esc` | Close the panel |
 | `?` | Show this list |
 
 ## Set it up
@@ -245,6 +264,9 @@ To remove the plugin, click Disconnect on each device first. Then uninstall it f
 ## Known limits
 
 - All 17 live editing checks passed on two spare Google calendars with version 0.3.2. They haven't been run again since, and the iCloud ones haven't been run at all.
+- If the same invitation is in several of your calendars, it's drawn once. You can turn that off in the settings.
+- When you change several events together, repeating ones change on those dates only. Moving one to another calendar takes its whole series.
+- Notion databases don't show up, and an event can't block time on a second calendar.
 - Only Google and iCloud are supported. Creating Zoom or Teams meetings isn't, but you can paste their links.
 - A series split with "this and following" becomes two series in Google, so a later change to all events reaches only one of them. A note for every date stays with the earlier dates.
 - I've used it on one Mac and one iPhone. Windows, Linux, Android and iPad are untested.
@@ -270,7 +292,7 @@ npm run lint    # Obsidian's own rules for plugins
 npm test        # bundle main.js, then run the tests against a fake Google and iCloud
 ```
 
-The tests never contact Google or Apple. There are 143. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
+The tests never contact Google or Apple. There are 197. They cover paging, expired tokens, lost connections, daylight saving changes, events from other time zones, lookalike meeting links and HTML in descriptions. The editing tests add repeating events, moves between calendars, edits that clash, guest emails, event notes, offline changes, moves between Google and iCloud, and a connection that drops halfway through a save. After each of those, they check that no event was lost or doubled.
 
 Pushing a new version number in `manifest.json` to main drafts a GitHub release with the three install files attached. I publish the draft by hand. [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
@@ -283,7 +305,7 @@ OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs             # editing, Mac si
 OBSIDIAN=/path/to/obsidian node tests/e2e/edit.mjs phone       # editing, iPhone size
 ```
 
-The others are `hold`, `offline`, `extras` (reminders, tasks and booking pages), `icloud` and `outside` (the menu bar and the agenda note).
+The others are `tools` (the command menu, settings and changing several events), `hold`, `offline`, `extras` (reminders, tasks and booking pages), `icloud` and `outside` (the menu bar and the agenda note).
 
 Phone mode only imitates an iPhone. Touch behavior still has to be checked on a real one.
 
@@ -303,7 +325,9 @@ Phone mode only imitates an iPhone. Touch behavior still has to be checked on a 
 | `src/data/search.ts`, `src/data/tasks.ts`, `src/data/booking.ts` | Search, task groups and booking links |
 | `src/notes.ts`, `src/data/link.ts` | Event notes and the links between notes and events |
 | `src/reminders.ts`, `src/agenda.ts`, `src/menubar.ts` | Reminders, the agenda note and the menu bar item |
+| `src/data/dates.ts`, `src/data/free.ts` | Typed days, week numbers and open times |
 | `src/ui/view.ts` | Calendar screens |
+| `src/ui/commands.ts`, `src/ui/upcoming.ts`, `src/ui/availability.ts` | The command menu, one calendar's events, and sharing open times |
 | `src/ui/form.ts`, `src/ui/checklist.ts` | The event form and the checklist editor |
 | `src/ui/panel.ts`, `src/ui/dialogs.ts`, `src/ui/sheets.ts` | The event panel, questions, and the iPhone's sheets |
 | `src/ui/slide.ts`, `src/ui/swipe.ts`, `src/ui/hold.ts` | Sliding the days, touch gestures and the hold menu |

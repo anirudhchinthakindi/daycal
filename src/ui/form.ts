@@ -5,12 +5,14 @@ import { pickBookingPage } from './booking';
 import { button, ChecklistEditor } from './checklist';
 import { reason } from './dialogs';
 import type { Change, When } from '../google/edit';
-import type { CalendarEntry } from '../google/google';
-import { addDays, addLink, type CalEvent, dayKey, findMeeting, formatReminder, fromPlain, type GoogleEvent, hasFormatting, parseDescription, toDate, toPlain, webUrl } from '../data/model';
-import { type Field, renderDescription, type Spot } from './panel';
+import type { Body, CalendarEntry } from '../google/google';
+import { addDays, addLink, type CalEvent, dayKey, findMeeting, formatReminder, fromPlain, type GoogleEvent, hasFormatting, parseDescription, shownTo, toDate, toPlain, webUrl } from '../data/model';
+import { type Field, options, renderDescription, type Spot } from './panel';
 import { monthlyWeekdayText, noRepeat, ordinal, readRepeat, type Repeat, repeatText, writeRepeat } from '../data/repeat';
 
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+/** What Google leaves out because it's the usual. */
+const USUAL: Record<string, string> = { colorId: '', transparency: 'opaque', visibility: 'default' };
 const DAY_LETTERS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -39,7 +41,9 @@ export class EventForm {
 	private editor: ChecklistEditor | null = null;
 	private links: Array<{ name: string; url: string }> = [];
 	private meet: Change['meet'];
+	private chosen: Body = {};
 	private added: string[] = [];
+	private optional: Record<string, boolean> = {};
 	private removed: string[] = [];
 	private reminders: { useDefault?: boolean; overrides?: Array<{ method?: string; minutes?: number }> } | null = null;
 	private status: HTMLElement;
@@ -107,6 +111,14 @@ export class EventForm {
 			this.calendar.addEventListener('change', show);
 			show();
 			this.addReminders(this.section('Reminders'));
+			const more = el.createDiv({ cls: 'daycal-options' });
+			const draw = () => {
+				more.empty();
+				const now = { ...event, ...this.chosen } as GoogleEvent;
+				options(more, { color: now.colorId ?? '', free: now.transparency === 'transparent', visibility: shownTo(now.visibility) ?? 'default' }, isICloud(this.calendar.value), this.entry?.color ?? '', (f) => Object.assign(this.chosen, f));
+			};
+			this.calendar.addEventListener('change', draw);
+			draw();
 		}
 
 		this.status = el.createEl('p', { cls: 'daycal-form-status', attr: { role: 'status' } });
@@ -161,7 +173,7 @@ export class EventForm {
 		}
 		return JSON.stringify([
 			this.title.value, this.timeState(), this.calendar.value, repeat,
-			this.editor?.value, this.links, this.meet, this.location.value, this.added, this.removed, this.reminders,
+			this.editor?.value, this.links, this.meet, this.location.value, this.added, this.removed, this.optional, this.chosen, this.reminders,
 		]);
 	}
 	private timeState(): string {
@@ -476,12 +488,23 @@ export class EventForm {
 		const list = el.createDiv();
 		const people = (event?.attendees ?? []).filter((a) => !a.resource);
 		const note = el.createEl('p', { cls: 'daycal-muted', text: 'Guests can see the description, checklist and links.' });
+		const optional = (row: HTMLElement, email: string, was = false) => {
+			const on = () => this.optional[email] ?? was;
+			const b = button(row, { text: 'Optional', cls: 'daycal-toggle', attr: { 'aria-pressed': String(on()) } });
+			b.addEventListener('click', () => {
+				const now = !on();
+				if (now === was) delete this.optional[email];
+				else this.optional[email] = now;
+				b.setAttribute('aria-pressed', String(now));
+			});
+		};
 		const draw = () => {
 			list.empty();
 			const left = people.filter((p) => !this.removed.includes(p.email ?? ''));
 			for (const p of left) {
 				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: p.self ? 'You' : p.displayName || p.email || 'Guest' });
+				if (!p.self && p.email) optional(row, p.email, !!p.optional);
 				if (!p.self && p.email)
 					this.remover(row, `Remove ${p.displayName || p.email}`, () => {
 						this.removed.push(p.email as string);
@@ -491,6 +514,7 @@ export class EventForm {
 			this.added.forEach((email, i) => {
 				const row = list.createDiv({ cls: 'daycal-entry' });
 				row.createSpan({ text: email });
+				optional(row, email);
 				this.remover(row, `Remove ${email}`, () => {
 					this.added.splice(i, 1);
 					draw();
@@ -578,6 +602,7 @@ export class EventForm {
 		for (const l of this.links) description = addLink(description, l.name, l.url);
 		if (description !== source) fields.description = description;
 		if (this.reminders) fields.reminders = this.reminders;
+		for (const [k, v] of Object.entries(this.chosen)) if ((v ?? '') !== ((event as Body | undefined)?.[k] ?? USUAL[k])) fields[k] = v;
 		const when = this.when();
 		const recurrence = this.repeat();
 		const moved = this.timeState() !== this.startedAt;
@@ -585,7 +610,7 @@ export class EventForm {
 			...(Object.keys(fields).length ? { fields } : {}),
 			...(moved || !event ? { when } : {}),
 			...(recurrence ? { recurrence } : {}),
-			...(this.added.length || this.removed.length ? { guests: { add: this.added, remove: this.removed } } : {}),
+			...(this.added.length || this.removed.length || Object.keys(this.optional).length ? { guests: { add: this.added, remove: this.removed, ...(Object.keys(this.optional).length ? { optional: this.optional } : {}) } } : {}),
 			...(this.meet ? { meet: this.meet } : {}),
 			...(this.calendar.value !== calendarId || !event ? { calendarId: this.calendar.value } : {}),
 		};

@@ -27,15 +27,19 @@ function checkbox(e: CalEvent, tick: (e: CalEvent, done: boolean) => void): HTML
 function hours({ event, view }: EventContentArg): string {
 	const { start, end, allDay } = event;
 	if (allDay || !start) return '';
-	const clock = (d: Date) => {
-		const hour = format(d, { hour: 'numeric' });
-		return d.getMinutes() || /^\d+$/.test(hour) ? format(d, { hour: 'numeric', minute: '2-digit' }) : hour;
-	};
+	const clock = (d: Date) => (d.getMinutes() ? format(d, { hour: 'numeric', minute: '2-digit' }) : wholeHour(d));
 	const from = clock(start);
 	if (view.type === 'dayGridMonth' || !end || +end === +start) return from;
 	const to = clock(end);
 	const half = / ?[AP]M$/i;
 	return `${half.exec(from)?.[0] === half.exec(to)?.[0] ? from.replace(half, '') : from} – ${to}`;
+}
+
+/** Such as "1 PM" or "13:00". */
+export function wholeHour(d: Date, timeZone?: string): string {
+	const zone = timeZone ? { timeZone } : {};
+	const hour = format(d, { hour: 'numeric', ...zone });
+	return /^\d+$/.test(hour) ? format(d, { hour: 'numeric', minute: '2-digit', ...zone }) : hour;
 }
 
 export function dayHeading(d: Date): Node[] {
@@ -49,11 +53,14 @@ export function dayHeading(d: Date): Node[] {
 export function twoZones(text: string, slot: Date, first: Date | undefined, zone: string): Node[] {
 	const day = first ?? new Date();
 	const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.getHours(), slot.getMinutes());
-	const other = at.toLocaleTimeString([], { hour: 'numeric', ...(offsetHasMinutes(at, zone) ? { minute: '2-digit' } : {}), timeZone: zone });
+	const other = offsetHasMinutes(at, zone) ? format(at, { hour: 'numeric', minute: '2-digit', timeZone: zone }) : wholeHour(at, zone);
 	return [createSpan({ cls: 'daycal-zone', text: other }), createSpan({ text })];
 }
 const offsetHasMinutes = (at: Date, zone: string) =>
 	Number(at.toLocaleTimeString('en-US', { minute: 'numeric', timeZone: zone })) !== at.getMinutes();
+
+/** A zone's short name on a day, such as EST. */
+export const zoneName = (d: Date, zone?: string) => new Intl.DateTimeFormat([], { timeZoneName: 'short', ...(zone ? { timeZone: zone } : {}) }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
 
 /** How long an event lasts, in minutes. */
 export const minutes = (start: string, end: string): number => Math.round((+toDate(end) - +toDate(start)) / 60_000);
@@ -66,4 +73,15 @@ export function roomBelow(shown: CalEvent[]): (e: CalEvent) => number {
 		const next = starts.find((t) => t >= until && t > from);
 		return next === undefined ? 1440 : Math.min(1440, (next - from) / 60_000);
 	};
+}
+
+/** Leaves out further copies of an invitation that is in several calendars. The copy with the lowest rank stays. */
+export function onceEach(events: CalEvent[], rank: (e: CalEvent) => number): CalEvent[] {
+	const best = new Map<string, CalEvent>();
+	const key = (e: CalEvent) => `${e.uid}/${+toDate(e.start)}`;
+	for (const e of events) {
+		const other = e.uid && best.get(key(e));
+		if (e.uid && (!other || rank(e) < rank(other))) best.set(key(e), e);
+	}
+	return events.filter((e) => !e.uid || best.get(key(e)) === e);
 }

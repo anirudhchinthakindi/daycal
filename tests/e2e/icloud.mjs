@@ -13,7 +13,7 @@ const settings = async () => {
 const close = async () => { await p(() => window.app.setting.close()); await settle(); };
 
 await a.open(); await a.signIn();
-if (!phone) await page.locator('[data-view=timeGridDay]').click();
+if (!phone) await page.keyboard.press('d');
 await grid('Club meeting').waitFor({ state: 'attached' }); await settle();
 
 await check('connecting: refuses the account\'s own password, explains a wrong one, then shows the calendars', async () => {

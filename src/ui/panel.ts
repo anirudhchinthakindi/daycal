@@ -2,10 +2,10 @@ import { isICloud } from '../icloud/icloud';
 import { Notice, setIcon } from 'obsidian';
 import type { App, TFile } from 'obsidian';
 import type { Reply } from '../google/edit';
-import type { CalendarEntry } from '../google/google';
+import type { Body, CalendarEntry } from '../google/google';
 import { NOTE_VAULTS } from '../local';
 import type { Linked } from '../notes';
-import { type CalEvent, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from '../data/model';
+import { type CalEvent, colorIdOf, EVENT_COLORS, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from '../data/model';
 
 const REPLIES: Record<string, string> = { accepted: 'Going', declined: 'Not going', tentative: 'Maybe', needsAction: 'No reply yet' };
 
@@ -54,6 +54,8 @@ export interface PanelActions {
 	/** Missing when there is no invitation to answer here. */
 	reply?: (reply: Reply) => void;
 	edit: (field?: Field, spot?: Spot) => void;
+	/** Changes plain fields at once. */
+	set: (fields: Body) => void;
 	remove: () => void;
 	notes: Linked;
 	openNote: (file: TFile) => void;
@@ -78,6 +80,7 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 		pick.value = e.calendarId;
 		pick.addEventListener('change', () => actions.move(pick.value));
 	}
+	if (!locked) options(el.createDiv({ cls: 'daycal-options' }), { color: colorIdOf(e.color) ?? '', free: !!e.free, visibility: e.visibility ?? 'default' }, isICloud(e.calendarId), calendar?.color ?? '', actions.set);
 	const { task } = actions;
 	if (task || (e.done && locked)) {
 		const label = el.createEl('label', { cls: 'daycal-check daycal-done-row' });
@@ -148,8 +151,10 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			const row = list.createDiv({ cls: 'daycal-detail' });
 			opens(row, field, field === 'location');
 			setIcon(row.createSpan({ attr: { 'aria-label': name } }), icon);
-			const value = row.createSpan();
+			const value = row.createSpan({ cls: 'daycal-value' });
 			for (const line of parseDescription(text)) for (const piece of line.pieces) addPiece(value, app, piece);
+			if (field === 'location' && !/^https?:/i.test(text.trim()))
+				row.createEl('a', { text: 'Map', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`, attr: { target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Look up this place in Google Maps' } });
 		}
 		if (e.guests) {
 			const box = list.createEl('details', { cls: 'daycal-guests' });
@@ -159,7 +164,7 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 			for (const g of e.guests) {
 				const row = box.createDiv();
 				row.createSpan({ text: g.name });
-				row.createSpan({ cls: 'daycal-muted', text: REPLIES[g.status] ?? '' });
+				row.createSpan({ cls: 'daycal-muted', text: [REPLIES[g.status], g.optional && 'optional'].filter(Boolean).join(', ') });
 			}
 		}
 	}
@@ -191,6 +196,32 @@ export function renderEvent(el: HTMLElement, app: App, e: CalEvent, calendar: Ca
 		for (const [name, field, show] of missing)
 			if (show) plus(name, () => actions.edit(field, { add: true }));
 	}
+}
+
+/** Color, busy or free, and who can see it. Each choice is passed on at once. */
+export function options(el: HTMLElement, now: { color: string; free: boolean; visibility: string }, plain: boolean, own: string, set: (fields: Body) => void): void {
+	const pick = (name: string, value: string, choices: Array<readonly [string, string]>, run: (v: string) => void) => {
+		const s = el.createEl('select', { cls: 'dropdown', attr: { 'aria-label': name } });
+		for (const [v, text] of choices) s.createEl('option', { value: v, text });
+		s.value = value;
+		s.addEventListener('change', () => run(s.value));
+		return s;
+	};
+	// iCloud has colors for calendars only.
+	if (!plain) {
+		const box = el.createDiv({ cls: 'daycal-in' });
+		dot(box, '');
+		const paint = (id: string) => (box.firstChild as HTMLElement).style.setProperty('--daycal-color', EVENT_COLORS[Number(id)]?.[1] || own);
+		paint(now.color);
+		box.append(
+			pick('Color', now.color, EVENT_COLORS.map(([name], i) => [i ? String(i) : '', name || 'Calendar\'s color'] as const), (v) => {
+				paint(v);
+				set({ colorId: v || null });
+			}),
+		);
+	}
+	pick('Busy or free', now.free ? 'transparent' : 'opaque', [['opaque', 'Busy'], ['transparent', 'Free']], (v) => set({ transparency: v }));
+	pick('Who can see it', now.visibility, [['default', 'Default visibility'], ['public', 'Public'], ['private', 'Private']], (v) => set({ visibility: v }));
 }
 
 /** Without `tick`, the checkboxes only show their state. */

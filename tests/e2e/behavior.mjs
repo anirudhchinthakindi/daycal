@@ -27,6 +27,7 @@ const touch = async (points, { step = 16, hold = 0 } = {}) => {
 };
 const line = (x0, y0, x1, y1, n = 10) => Array.from({ length: n + 1 }, (_, i) => [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n]);
 const tap = async (l) => { const b = await l.boundingBox(); await touch([[b.x + b.width / 2, b.y + b.height / 2]], { hold: 40 }); };
+const to = (v) => (phone ? page.locator(`[data-view=${v}]`).click() : page.keyboard.press({ timeGridDay: 'd', timeGridWeek: 'w', dayGridMonth: 'm', agenda: 'a' }[v]));
 const notice = () => p(() => [...document.querySelectorAll('.notice')].map((n) => n.textContent).join('|'));
 
 await a.open();
@@ -73,11 +74,11 @@ if (phone) {
   await check('view buttons are not under Obsidian\'s bar', async () => p(() => document.querySelector('.daycal-views').getBoundingClientRect().bottom <= document.querySelector('.mobile-navbar-actions').getBoundingClientRect().top + 1));
 } else {
   await check('a week starts on its usual day after looking at another view', async () => {
-    const starts = []; for (const v of ['timeGridDay', 'dayGridMonth', 'agenda']) { await page.locator(`[data-view=${v}]`).click(); await page.locator('[data-view=timeGridWeek]').click(); await sleep(100); starts.push(await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.calendar.view.currentStart.getDay())); }
+    const starts = []; for (const v of ['timeGridDay', 'dayGridMonth', 'agenda']) { await to(v); await page.keyboard.press('w'); await sleep(100); starts.push(await p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.calendar.view.currentStart.getDay())); }
     return starts.join() === '1,1,1';
   });
   await check('keys D, W, M, T and the arrows', async () => {
-    await page.locator('.daycal-status').click();
+    await page.locator('.daycal-bar h2').click();
     const seen = [];
     for (const k of ['d', 'm', 'w']) { await page.keyboard.press(k); seen.push((await state()).type); }
     const x = await state(); await page.keyboard.press('ArrowRight'); const y = await state(); await page.keyboard.press('t'); const z = await state();
@@ -88,7 +89,7 @@ if (phone) {
   await check('scrolling sideways turns one page per push in the month and agenda', async () => {
     const box = await page.locator('.daycal-pane').boundingBox();
     for (const [view, n] of [['agenda', 14], ['dayGridMonth', 0]]) {
-      await page.locator(`[data-view=${view}]`).click(); await page.mouse.move(box.x + 300, box.y + 300);
+      await to(view); await page.mouse.move(box.x + 300, box.y + 300);
       const [x] = await offset(); await push(1); const [y] = await offset(); await push(1); const [z] = await offset(); await sleep(200); await push(-1); await sleep(200); await push(-1); const [w] = await offset();
       const d = [Math.round((y - x) / 864e5), Math.round((z - y) / 864e5)];
       if (w !== x || (n ? d[0] !== n || d[1] !== n : d[0] < 28 || d[0] > 31 || d[1] < 28 || d[1] > 31)) throw new Error(`${view} ${d} back ${Math.round((w - x) / 864e5)}`);
@@ -99,7 +100,7 @@ if (phone) {
   const dayOf = (c) => Date.parse(c.day) / 864e5 - c.off;
   await check('the week slides with the fingers and rests on any day', async () => {
     const box = await page.locator('.daycal-pane').boundingBox();
-    await page.locator('[data-view=timeGridWeek]').click(); await page.keyboard.press('t'); await sleep(900); await page.mouse.move(box.x + 300, box.y + 300);
+    await page.keyboard.press('w'); await page.keyboard.press('t'); await sleep(900); await page.mouse.move(box.x + 300, box.y + 300);
     // The test browser can scale what it is sent, so this counts what arrived.
     await p(() => { window.pushed = 0; document.querySelector('.daycal-pane').addEventListener('wheel', (e) => (window.pushed += e.deltaX), { capture: true }); });
     const x = await columns(); const mid = [];
@@ -113,10 +114,10 @@ if (phone) {
   });
   await check('one push moves one day in the day view, and a nudge or vertical scroll keeps the day', async () => {
     const box = await page.locator('.daycal-pane').boundingBox();
-    await page.locator('[data-view=timeGridDay]').click(); await page.mouse.move(box.x + 300, box.y + 300); await toTen(); await sleep(300);
+    await page.keyboard.press('d'); await page.mouse.move(box.x + 300, box.y + 300); await toTen(); await sleep(300);
     const [x] = await offset(); await push(1); await sleep(800); const [y] = await offset(); await push(-1); await sleep(800); const [z] = await offset();
     const [, , s0] = await offset(); await page.mouse.wheel(20, 0); await sleep(700); await page.mouse.wheel(10, -200); await sleep(300); const [w, , s1] = await offset();
-    await page.locator('[data-view=timeGridWeek]').click(); await page.keyboard.press('t'); await sleep(800);
+    await page.keyboard.press('w'); await page.keyboard.press('t'); await sleep(800);
     if (Math.round((y - x) / 864e5) !== 1 || z !== x || w !== z || s0 === s1) throw new Error(JSON.stringify([(y - x) / 864e5, (z - x) / 864e5, (w - z) / 864e5, s0, s1]));
   });
   await check('with less motion asked for, the days change without sliding', async () => {
@@ -127,18 +128,18 @@ if (phone) {
   await check('the icon differs from the daily note button', async () => { await page.screenshot({ path: '/tmp/e2e/shots/icon.png', clip: { x: 0, y: 30, width: 340, height: 240 } }); return p(() => { const svg = (l) => document.querySelector(`.side-dock-ribbon-action[aria-label*="${l}"]`)?.innerHTML; const a = svg('Open calendar'), b = svg('daily note'); return !!a && !!b && a !== b; }); });
   await check('/ opens search, and typing letters there does not switch views', async () => { await page.keyboard.press('/'); await page.keyboard.type('dwm t'); const s = await state(); const v = await page.getByPlaceholder('Search events').inputValue(); await page.keyboard.press('Escape'); if (v !== 'dwm t' || s.type !== 'timeGridWeek' || await page.locator('.daycal-search').count()) throw new Error(v + s.type); });
   await check('search finds an event in a hidden calendar and can show it', async () => { await page.keyboard.press('/'); await page.keyboard.type('FINAL exam'); await page.locator('.daycal-result', { hasText: 'Old final exam' }).click(); await page.getByText('Show calendar').click(); await page.locator('.fc-event', { hasText: 'Old final exam' }).waitFor(); await page.keyboard.press('Escape'); const n = await page.locator('.daycal-result').count(); await page.keyboard.press('Escape'); await page.keyboard.press('t'); if (n !== 1) throw new Error(String(n)); });
-  await check('unticking a calendar hides its events', async () => { const count = () => page.locator('.fc-event', { hasText: 'Club meeting' }).count(); const x = await count(); await page.locator('.daycal-calendars label', { hasText: 'Photography' }).click(); const y = await count(); await page.locator('.daycal-calendars label', { hasText: 'Photography' }).click(); await sleep(200); if (!x || y !== 0 || (await count()) !== x) throw new Error(`${x} ${y}`); });
-  await check('a second time zone column', async () => { await p(async () => { const q = window.app.plugins.plugins['daycal']; q.settings.secondZone = 'Asia/Kolkata'; await q.saveSettings(); }); const t = await page.locator('.daycal-zone').nth(12).textContent(); await page.screenshot({ path: '/tmp/e2e/shots/mac-zones.png' }); await p(async () => { const q = window.app.plugins.plugins['daycal']; q.settings.secondZone = ''; await q.saveSettings(); }); if (t !== '10:30 PM' && t !== '10:30\u202fPM') throw new Error(t); return t; });
+  await check('unticking a calendar hides its events', async () => { const count = () => page.locator('.fc-event', { hasText: 'Club meeting' }).count(); const x = await count(); await page.getByLabel('Show Photography').click(); const y = await count(); await page.getByLabel('Show Photography').click(); await sleep(200); if (!x || y !== 0 || (await count()) !== x) throw new Error(`${x} ${y}`); });
+  await check('a second time zone column', async () => { await p(async () => { const q = window.app.plugins.plugins['daycal']; q.settings.secondZone = 'Asia/Kolkata'; await q.saveSettings(); }); const t = await page.locator('.daycal-zone').nth(13).textContent(); await page.screenshot({ path: '/tmp/e2e/shots/mac-zones.png' }); await p(async () => { const q = window.app.plugins.plugins['daycal']; q.settings.secondZone = ''; await q.saveSettings(); }); if (t !== '10:30 PM' && t !== '10:30\u202fPM') throw new Error(t); return t; });
   await check('the device time zone changing while open', async () => {
     const at = () => p(() => window.app.workspace.getLeavesOfType('daycal')[0].view.calendar.getEvents().find((e) => e.title === 'Club meeting').start.getHours());
     const x = await at(); await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' }); await p(() => window.dispatchEvent(new Event('focus'))); await sleep(500); const y = await at();
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' }); await p(() => window.dispatchEvent(new Event('focus'))); await sleep(500); if (x !== 13 || y !== 10) throw new Error(`${x} ${y}`);
   });
 }
-await check("today's date sits in a true circle that holds it", async () => {
+await check("today's date sits in an even square that holds it", async () => {
   const sizes = {};
   for (const v of phone ? ['timeGridDay'] : ['timeGridWeek', 'dayGridMonth']) {
-    await page.locator(`[data-view=${v}]`).click(); await page.getByRole('button', { name: 'Today', exact: true }).click(); await sleep(200);
+    await to(v); await page.getByRole('button', { name: 'Today', exact: true }).click(); await sleep(200);
     for (const [k, r] of Object.entries(await p(() => Object.fromEntries(['.daycal-strip .is-today > span', '.daycal-mini .is-today > span', '.fc-day-today .daycal-heading-number', '.fc-daygrid-day.fc-day-today .fc-daygrid-day-number'].flatMap((s) => { const e = document.querySelector(`.daycal ${s}`); if (!e) return []; const b = e.getBoundingClientRect(); const t = document.createRange(); t.selectNodeContents(e); const c = t.getBoundingClientRect(); const parent = e.parentElement.getBoundingClientRect(); return [[s, [b.width, b.height, c.width, (b.left + b.right - c.left - c.right) / 2, b.top >= parent.top - 1 && b.bottom <= parent.bottom + 1]]]; }))))) sizes[k] = r;
     await page.screenshot({ path: `/tmp/e2e/shots/today-${phone ? 'phone' : v}.png` });
   }

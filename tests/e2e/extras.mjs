@@ -6,7 +6,7 @@ const plugin = (f, arg) => page.evaluate(([f, arg]) => (0, eval)(`(${f})`)(windo
 const done = async (title) => (await one(title)).extendedProperties?.private?.daycalDone;
 
 await a.open(); await a.signIn();
-if (!phone) await page.locator('[data-view=timeGridDay]').click();
+if (!phone) await page.keyboard.press('d');
 await grid('Club meeting').waitFor({ state: 'attached' }); await settle();
 
 await check('settings: task calendars, a booking page and reminders', async () => {

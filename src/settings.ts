@@ -1,6 +1,6 @@
 import { Notice, Platform, PluginSettingTab, requireApiVersion, Setting } from 'obsidian';
 import { BOOKING_HELP, bookingUrl, type BookingPage, readBookingPages } from './data/booking';
-import { dayKey } from './data/model';
+import { type Clock, dayKey } from './data/model';
 import { readTaskCalendars, type TaskCalendars } from './data/tasks';
 import { type DeviceChoices, readDevice, saveDevice } from './device';
 import { PROTOCOL, SignInError } from './google/auth';
@@ -11,6 +11,7 @@ import { isICloud } from './icloud/icloud';
 import { icloudChecks, TEST_NAME } from './icloud/livecheck';
 import { TEST_CALENDARS } from './local';
 import { hasMenuBar } from './menubar';
+import { zoneLabel } from './ui/commands';
 import type DayCal from './main';
 import { CodeModal, ConnectModal, message } from './ui/connect';
 import { choose } from './ui/dialogs';
@@ -22,6 +23,18 @@ export interface Settings {
 	weekStart: number;
 	/** An IANA name, shown as a second hour column on the Mac. */
 	secondZone: string;
+	/** How hours are written. Empty follows the device. */
+	clock: Clock;
+	/** What the week and month show. */
+	weekends: boolean;
+	declined: boolean;
+	weekNumbers: boolean;
+	/** Shows an invitation that is in several calendars once. */
+	mergeCopies: boolean;
+	/** Where new events go. Empty means the calendar used last. */
+	defaultCalendar: string;
+	/** Colors given to calendars here, by calendar ID. */
+	calendarColors: Record<string, string>;
 	/** Where new event notes go. */
 	noteFolder: string;
 	/** A note to start them from, or empty. */
@@ -32,7 +45,7 @@ export interface Settings {
 	taskCalendars: TaskCalendars;
 }
 
-export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', noteFolder: 'Library/Event Notes', noteTemplate: '', bookingPages: [], taskCalendars: {} };
+export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', clock: '', weekends: true, declined: true, weekNumbers: false, mergeCopies: true, defaultCalendar: '', calendarColors: {}, noteFolder: 'Library/Event Notes', noteTemplate: '', bookingPages: [], taskCalendars: {} };
 
 const isZone = (zone: unknown): boolean => {
 	try {
@@ -48,7 +61,10 @@ export function readSettings(data: unknown): Settings {
 	const out: Settings = { ...DEFAULT_SETTINGS, bookingPages: readBookingPages(saved.bookingPages), taskCalendars: readTaskCalendars(saved.taskCalendars) };
 	if ([0, 1, 6].includes(saved.weekStart ?? -1)) out.weekStart = saved.weekStart as number;
 	if (isZone(saved.secondZone)) out.secondZone = saved.secondZone as string;
-	for (const key of ['noteFolder', 'noteTemplate'] as const) if (typeof saved[key] === 'string') out[key] = saved[key];
+	if (saved.clock === '12' || saved.clock === '24') out.clock = saved.clock;
+	for (const key of ['weekends', 'declined', 'weekNumbers', 'mergeCopies'] as const) if (typeof saved[key] === 'boolean') out[key] = saved[key];
+	out.calendarColors = Object.fromEntries(Object.entries(saved.calendarColors ?? {}).filter(([, c]) => /^#[\da-f]{6}$/i.test(c)));
+	for (const key of ['noteFolder', 'noteTemplate', 'defaultCalendar'] as const) if (typeof saved[key] === 'string') out[key] = saved[key];
 	return out;
 }
 
@@ -239,34 +255,41 @@ export class SettingsTab extends PluginSettingTab {
 	}
 
 	private preferences(): Row[] {
-		const { settings } = this.plugin;
-		return [
-			{
-				name: 'Week starts on',
-				render: (s) =>
-					s.addDropdown((d) =>
-						d
-							.addOptions({ '1': 'Monday', '0': 'Sunday', '6': 'Saturday' })
-							.setValue(String(settings.weekStart))
-							.onChange((v) => {
-								settings.weekStart = Number(v);
-								void this.plugin.saveSettings();
-							}),
-					),
-			},
-			{
-				name: 'Second time zone',
-				desc: 'Adds a second hour column on the Mac.',
-				render: (s) =>
-					s.addDropdown((d) => {
-						d.addOption('', 'None');
-						for (const zone of Intl.supportedValuesOf('timeZone')) d.addOption(zone, zone.replace(/_/g, ' '));
-						d.setValue(settings.secondZone).onChange((v) => {
-							settings.secondZone = v;
-							void this.plugin.saveSettings();
-						});
+		const { settings, store } = this.plugin;
+		const save = () => void this.plugin.saveSettings();
+		const toggle = (key: 'weekends' | 'declined' | 'weekNumbers' | 'mergeCopies', name: string, desc?: string): Row => ({
+			name,
+			desc,
+			render: (s) =>
+				s.addToggle((t) =>
+					t.setValue(settings[key]).onChange((on) => {
+						settings[key] = on;
+						save();
 					}),
-			},
+				),
+		});
+		const pick = (name: string, desc: string, choices: Array<[string, string]>, now: string, set: (v: string) => void): Row => ({
+			name,
+			desc,
+			render: (s) =>
+				s.addDropdown((d) => {
+					// In this order. An object would put names that are numbers first.
+					for (const [value, text] of choices) d.addOption(value, text);
+					d.setValue(now).onChange((v) => {
+						set(v);
+						save();
+					});
+				}),
+		});
+		return [
+			pick('Week starts on', '', [['1', 'Monday'], ['0', 'Sunday'], ['6', 'Saturday']], String(settings.weekStart), (v) => (settings.weekStart = Number(v))),
+			pick('Time format', '', [['', 'Same as this device'], ['12', '1:00 PM'], ['24', '13:00']], settings.clock, (v) => (settings.clock = v as Clock)),
+			pick('Second time zone', 'Adds a second hour column on the Mac.', [['', 'None'], ...Intl.supportedValuesOf('timeZone').map((z): [string, string] => [z, zoneLabel(z)])], settings.secondZone, (v) => (settings.secondZone = v)),
+			pick('Default calendar', 'Where new events go. You can pick another one each time.', [['', 'The one used last'], ...store.open.map((c): [string, string] => [c.id, c.name])], settings.defaultCalendar, (v) => (settings.defaultCalendar = v)),
+			toggle('weekends', 'Show weekends', 'The day view and the agenda always have them.'),
+			toggle('declined', 'Show declined events'),
+			toggle('weekNumbers', 'Show week numbers'),
+			toggle('mergeCopies', 'Show shared invitations once', 'When the same invitation is in several of your calendars, only one copy is drawn. The others stay where they are.'),
 		];
 	}
 

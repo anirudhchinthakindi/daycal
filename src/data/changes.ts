@@ -38,7 +38,7 @@ function together(a: Change, b: Change): Change {
 		...a,
 		...b,
 		...(Object.keys(fields).length ? { fields } : {}),
-		...(a.guests || b.guests ? { guests: { add: [...(a.guests?.add ?? []), ...(b.guests?.add ?? [])], remove: [...(a.guests?.remove ?? []), ...(b.guests?.remove ?? [])] } } : {}),
+		...(a.guests || b.guests ? { guests: { add: [...(a.guests?.add ?? []), ...(b.guests?.add ?? [])], remove: [...(a.guests?.remove ?? []), ...(b.guests?.remove ?? [])], optional: { ...a.guests?.optional, ...b.guests?.optional } } } : {}),
 	};
 }
 
