@@ -21,6 +21,16 @@ await check('settings: task calendars, a booking page and reminders', async () =
   await row('Show reminders on this device').scrollIntoViewIfNeeded(); await sleep(200); await win.screenshot({ path: `/tmp/e2e/extras-shots/${phone ? 'phone' : 'mac'}-settings.png` });
   await p(() => window.app.setting.close()); await settle();
 });
+await check('a link made under an older vault name opens its note once that name is in the settings', async () => {
+  await p(async () => { await window.app.vault.createFolder('Library'); await window.app.vault.create('Library/Problem set 3.md', 'x\n'); });
+  await scrollTo('15:00'); const open = async () => { await grid('Problem set 3').click({ position: { x: 70, y: 8 } }); await page.locator(`${area} h2`, { hasText: 'Problem set 3' }).waitFor(); }; const note = page.locator(`${area} .daycal-note`, { hasText: 'Problem set 3' });
+  await open(); is(await note.count(), 0, 'before'); await reset();
+  await plugin((d) => d.openSettings()); await sleep(900); const win = phone ? page : (page.context().pages().find((x) => x.url() === 'about:blank') ?? page);
+  const input = win.locator('.setting-item', { hasText: 'Older names of this vault' }).locator('input'); await input.scrollIntoViewIfNeeded(); await input.fill('Other, Main '); await sleep(300); await win.screenshot({ path: `/tmp/e2e/extras-shots/${phone ? 'phone' : 'mac'}-names.png` });
+  is(await plugin(async (d) => (await d.loadData()).oldVaultNames), ['Other', 'Main']); await p(() => window.app.setting.close()); await settle();
+  await scrollTo('15:00'); await open(); await shot('old-link'); await note.click(); await sleep(600); is(await p(() => window.app.workspace.getActiveFile()?.path), 'Library/Problem set 3.md');
+  await p(() => window.app.workspace.activeLeaf.detach()); await p(() => { const w = window.app.workspace; w.revealLeaf(w.getLeavesOfType('daycal')[0]); }); await settle(); await reset();
+});
 await check('a task on the grid is ticked without opening it', async () => {
   await scrollTo('15:00'); const chip = grid('Problem set 3'); const tick = chip.locator('.daycal-tick');
   const b = await tick.boundingBox(); const at = [b.x + b.width / 2, b.y + b.height / 2];

@@ -39,13 +39,15 @@ export interface Settings {
 	noteFolder: string;
 	/** A note to start them from, or empty. */
 	noteTemplate: string;
+	/** Names this vault had before, so links made then still open their notes. */
+	oldVaultNames: string[];
 	/** Google booking pages to share. */
 	bookingPages: BookingPage[];
 	/** Calendars whose events can be ticked off. */
 	taskCalendars: TaskCalendars;
 }
 
-export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', clock: '', weekends: true, declined: true, weekNumbers: false, mergeCopies: true, defaultCalendar: '', calendarColors: {}, noteFolder: 'Library/Event Notes', noteTemplate: '', bookingPages: [], taskCalendars: {} };
+export const DEFAULT_SETTINGS: Settings = { weekStart: 1, secondZone: '', clock: '', weekends: true, declined: true, weekNumbers: false, mergeCopies: true, defaultCalendar: '', calendarColors: {}, noteFolder: 'Library/Event Notes', noteTemplate: '', oldVaultNames: [], bookingPages: [], taskCalendars: {} };
 
 const isZone = (zone: unknown): boolean => {
 	try {
@@ -65,6 +67,7 @@ export function readSettings(data: unknown): Settings {
 	for (const key of ['weekends', 'declined', 'weekNumbers', 'mergeCopies'] as const) if (typeof saved[key] === 'boolean') out[key] = saved[key];
 	out.calendarColors = Object.fromEntries(Object.entries(saved.calendarColors ?? {}).filter(([, c]) => /^#[\da-f]{6}$/i.test(c)));
 	for (const key of ['noteFolder', 'noteTemplate', 'defaultCalendar'] as const) if (typeof saved[key] === 'string') out[key] = saved[key];
+	out.oldVaultNames = Array.isArray(saved.oldVaultNames) ? saved.oldVaultNames.filter((n) => typeof n === 'string' && !!n) : [];
 	return out;
 }
 
@@ -397,6 +400,18 @@ export class SettingsTab extends PluginSettingTab {
 		return [
 			{ name: 'Folder for new notes', desc: 'Made the first time you create a note from an event.', render: text('noteFolder', 'Top of the vault') },
 			{ name: 'Template', desc: 'The path of a note to start from. {{title}}, {{date}} and {{time}} are filled in from the event.', render: text('noteTemplate', 'None') },
+			{
+				name: 'Older names of this vault',
+				desc: 'If you renamed this vault, links to its notes in your events may still use the old name. List the old names, with commas between them, and those links open the notes here.',
+				render: (s) =>
+					s.addText((t) =>
+						t.setPlaceholder('None').setValue(settings.oldVaultNames.join(', ')).onChange((v) => {
+							settings.oldVaultNames = v.split(',').map((n) => n.trim()).filter(Boolean);
+							this.plugin.nameVaults();
+							void this.plugin.saveData(settings);
+						}),
+					),
+			},
 		];
 	}
 

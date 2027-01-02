@@ -1,4 +1,3 @@
 {
-  "writableCalendars": ["your-test-calendar-id@group.calendar.google.com"],
-  "noteVaults": ["Main"]
+  "writableCalendars": ["your-test-calendar-id@group.calendar.google.com"]
 }

@@ -2,7 +2,7 @@ import { debounce, Notice, Platform, Plugin } from 'obsidian';
 import { AgendaNote } from './agenda';
 import { Changes, type Waiting } from './data/changes';
 import type { EventLink } from './data/link';
-import { addDays, formatWhen, setClock, webUrl } from './data/model';
+import { addDays, formatWhen, setClock, setNoteVaults, webUrl } from './data/model';
 import { EventStore } from './data/store';
 import { readDevice, saveDevice } from './device';
 import { Auth, PROTOCOL } from './google/auth';
@@ -48,6 +48,7 @@ export default class DayCal extends Plugin {
 	async onload(): Promise<void> {
 		this.settings = readSettings(await this.loadData());
 		setClock(this.settings.clock);
+		this.nameVaults();
 		this.auth = new Auth(this.app);
 		this.icloud = new ICloudAuth(this.app);
 		this.dav = new Dav(() => this.icloud.login);
@@ -214,6 +215,11 @@ export default class DayCal extends Plugin {
 		const { setting } = this.app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } };
 		setting?.open?.();
 		setting?.openTabById?.(this.manifest.id);
+	}
+
+	/** Lets links in events open notes by this vault's name or an older one. */
+	nameVaults(): void {
+		setNoteVaults([this.app.vault.getName(), ...this.settings.oldVaultNames]);
 	}
 
 	async saveSettings(): Promise<void> {

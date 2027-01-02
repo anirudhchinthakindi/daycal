@@ -3,7 +3,6 @@ import { Notice, setIcon } from 'obsidian';
 import type { App, TFile } from 'obsidian';
 import type { Reply } from '../google/edit';
 import type { Body, CalendarEntry } from '../google/google';
-import { NOTE_VAULTS } from '../local';
 import type { Linked } from '../notes';
 import { type CalEvent, colorIdOf, EVENT_COLORS, findLinks, formatReminder, formatWhen, type Line, linksBlock, notePath, parseDescription, type Piece } from '../data/model';
 
@@ -262,12 +261,8 @@ function addPiece(el: HTMLElement, app: App, p: Piece): void {
 		});
 }
 
-/** Opens an existing note in the notes vault. It never creates one. */
+/** Opens an existing note. It never creates one. */
 function openNote(app: App, path: string): void {
-	if (app.vault.getName() !== NOTE_VAULTS[0]) {
-		window.open(`obsidian://open?vault=${encodeURIComponent(NOTE_VAULTS[0] as string)}&file=${encodeURIComponent(path)}`);
-		return;
-	}
 	const file = app.metadataCache.getFirstLinkpathDest(path, '');
 	if (file) void app.workspace.getLeaf('tab').openFile(file);
 	else new Notice(`Couldn't find the note "${path}".`);

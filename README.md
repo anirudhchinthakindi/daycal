@@ -9,7 +9,7 @@ What it needs, and what it connects to:
 - A Google account, and a free Google sign-in that you create for yourself (steps below). iCloud calendars are optional and need an Apple account.
 - Network access to Google (`accounts.google.com`, `oauth2.googleapis.com` and `www.googleapis.com`), and to iCloud's calendar server if you connect it. Nothing is sent anywhere else, and there is no analytics.
 
-Version 0.6.0 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
+Version 0.6.1 is built and tested against stand-ins for Google and iCloud. I haven't used it for a normal week yet, so try it in a spare vault first.
 
 ![Week view on a Mac with made-up events](docs/mac-timeGridWeek-light.png)
 
@@ -128,6 +128,7 @@ An event can have a note in your vault. Open the event and click + Note to make 
 
 - New notes go in `Library/Event Notes`. You can change the folder in the plugin's settings.
 - To start from a template, put its path in the settings. `{{title}}`, `{{date}}` and `{{time}}` are filled in from the event.
+- `obsidian://open` links in a description open the note when they name this vault. If you renamed the vault, add its older names in the settings, under Event notes.
 - For a repeating event, you choose between a note for that date and one for every date.
 
 The link is a property named `event` in the note. The plugin never writes a link to your vault into the Google event. The note gets an Open in calendar button under its properties, and there is an "Open the event of this note" command.
@@ -190,8 +191,6 @@ This makes `main.js`. The other two files are already in the folder.
 To try it without risk, make a test copy first. Copy `local.example.json` to `local.json`, put the IDs of one or two spare calendars in `writableCalendars`, and build again. A calendar's ID is in Google Calendar on the web, under that calendar's settings, in Integrate calendar. A test copy refuses to change any calendar that isn't in the list, iCloud ones included. Git ignores `local.json`, so your calendar IDs stay on your computer.
 
 With two or more listed, the plugin's settings show a Run checks button. It creates, changes, moves and deletes its own events in the first two, compares the results with what Google saved, and cleans up. It emails no one. `npm run build -- --release` ignores the list and makes the copy for daily use.
-
-`noteVaults` in the same file is optional. Put your vault's name there if your events contain `obsidian://open` links to notes, and the plugin will show them as note links.
 
 ### 2. Install it
 

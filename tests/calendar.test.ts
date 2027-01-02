@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, toDate } from '../src/data/model';
+import { addDays, findLinks, formatReminder, formatWhen, notePath, overlaps, parseDescription, plainText, setNoteVaults, toDate } from '../src/data/model';
 import { matches, matchesEvent, rank, snippet, words } from '../src/data/search';
 import { wall } from './fake-calendar';
 import { ev, setup } from './helpers';
@@ -193,6 +193,8 @@ test('links are listed once, with names', () => {
 });
 
 test('imported note links are recognized under the old and new vault name only', () => {
+	assert.equal(notePath('obsidian://open?vault=Main&file=x'), null);
+	setNoteVaults(['Main', 'Old Main']);
 	assert.equal(notePath('obsidian://open?vault=Main&file=Library%2FEssay%20draft'), 'Library/Essay draft');
 	assert.equal(notePath('obsidian://open?vault=Old%20Main&file=x'), 'x');
 	for (const bad of ['obsidian://open?vault=Other&file=x', 'obsidian://new?vault=Main&file=x', 'https://open?vault=Main&file=x', 'obsidian://open?vault=Main']) assert.equal(notePath(bad), null);

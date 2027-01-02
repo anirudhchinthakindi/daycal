@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- `obsidian://open` links in an event's description open the note when they name this vault. If you renamed the vault, list its older names in the settings, under Event notes, and old links work too.
+
 ## 0.6.0
 
 DayCal now looks and works much more like Notion Calendar.
